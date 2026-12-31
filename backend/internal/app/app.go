@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"code-review-agent/backend/internal/auth"
+	"code-review-agent/backend/internal/azure"
 	"code-review-agent/backend/internal/config"
 	"code-review-agent/backend/internal/database"
 	"code-review-agent/backend/internal/models"
@@ -35,7 +36,7 @@ func New(cfg config.Config, db *pgxpool.Pool) *App {
 	if err := database.EnsureSchema(context.Background(), db); err != nil {
 		panic(err)
 	}
-	return &App{cfg: cfg, db: db, reviews: &reviewservice.Service{DB: db, WorkDir: cfg.WorkDir}}
+	return &App{cfg: cfg, db: db, reviews: &reviewservice.Service{DB: db, WorkDir: cfg.WorkDir, Azure: azure.NewClient(cfg)}}
 }
 
 func (a *App) Routes() http.Handler {
@@ -50,7 +51,11 @@ func (a *App) Routes() http.Handler {
 		protected.Use(auth.Middleware(a.cfg.JWTSecret))
 		protected.Get("/api/me", a.me)
 		protected.Get("/api/projects", a.listProjects)
+		protected.Get("/api/projects/{projectID}", a.getProject)
 		protected.Post("/api/projects", a.createProject)
+		protected.Delete("/api/projects/{projectID}", a.deleteProject)
+		protected.Post("/api/projects/{projectID}/repository/pull", a.pullProjectRepository)
+		protected.Post("/api/projects/{projectID}/repository/push", a.pushProjectRepository)
 		protected.Post("/api/projects/generate", a.generateProject)
 		protected.Get("/api/projects/generated", a.listGeneratedProjects)
 		protected.Get("/api/projects/generated/{generatedProjectID}", a.getGeneratedProject)
@@ -58,12 +63,15 @@ func (a *App) Routes() http.Handler {
 		protected.Put("/api/projects/generated/{generatedProjectID}/file", a.saveGeneratedProjectFile)
 		protected.Post("/api/projects/generated/{generatedProjectID}/sync-git", a.syncGeneratedProjectGit)
 		protected.Get("/api/projects/{projectID}/reviews", a.listReviews)
+		protected.Delete("/api/projects/{projectID}/reviews/{reviewID}", a.deleteReview)
 		protected.Post("/api/projects/{projectID}/reviews/upload", a.uploadReview)
 		protected.Post("/api/projects/{projectID}/reviews/upload-file", a.uploadSingleReview)
 		protected.Post("/api/projects/{projectID}/reviews/paste", a.pasteReview)
 		protected.Post("/api/projects/{projectID}/reviews/git", a.gitReview)
 		protected.Get("/api/reviews/{reviewID}", a.getReview)
 		protected.Get("/api/reviews/{reviewID}/findings", a.listFindings)
+		protected.Get("/api/reviews/{reviewID}/files", a.listScannedFiles)
+		protected.Get("/api/reviews/{reviewID}/files/{fileID}", a.getScannedFile)
 	})
 	return router
 }
@@ -174,18 +182,33 @@ func (a *App) createProject(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, 400, "project name is required")
 		return
 	}
-	var project models.Project
-	err := a.db.QueryRow(r.Context(), `INSERT INTO projects(owner_id,name,description) VALUES($1,$2,$3) RETURNING id,owner_id,name,description,created_at`, auth.UserID(r.Context()), input.Name, input.Description).Scan(&project.ID, &project.OwnerID, &project.Name, &project.Description, &project.CreatedAt)
+	tx, err := a.db.Begin(r.Context())
 	if err != nil {
 		respond.Error(w, 500, "could not create project")
 		return
 	}
-	_, _ = a.db.Exec(r.Context(), `INSERT INTO project_members(project_id,user_id,member_role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`, project.ID, project.OwnerID)
+	defer tx.Rollback(r.Context())
+
+	var project models.Project
+	err = tx.QueryRow(r.Context(), `INSERT INTO projects(owner_id,name,description) VALUES($1,$2,$3) RETURNING id,owner_id,name,description,created_at`, auth.UserID(r.Context()), input.Name, input.Description).Scan(&project.ID, &project.OwnerID, &project.Name, &project.Description, &project.CreatedAt)
+	if err != nil {
+		respond.Error(w, 500, "could not create project")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `INSERT INTO project_members(project_id,user_id,member_role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`, project.ID, project.OwnerID); err != nil {
+		respond.Error(w, 500, "could not create project membership")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		respond.Error(w, 500, "could not create project")
+		return
+	}
+	project.CanDelete = true
 	respond.JSON(w, 201, project)
 }
 
 func (a *App) listProjects(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT p.id,p.owner_id,p.name,p.description,p.created_at FROM projects p JOIN project_members m ON m.project_id=p.id WHERE m.user_id=$1 ORDER BY p.created_at DESC`, auth.UserID(r.Context()))
+	rows, err := a.db.Query(r.Context(), `SELECT p.id,p.owner_id,p.name,p.description,p.repository_url,p.repository_branch,p.created_at FROM projects p WHERE p.owner_id=$1 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$1) ORDER BY p.created_at DESC`, auth.UserID(r.Context()))
 	if err != nil {
 		respond.Error(w, 500, "could not load projects")
 		return
@@ -194,10 +217,138 @@ func (a *App) listProjects(w http.ResponseWriter, r *http.Request) {
 	result := []models.Project{}
 	for rows.Next() {
 		var item models.Project
-		_ = rows.Scan(&item.ID, &item.OwnerID, &item.Name, &item.Description, &item.CreatedAt)
+		var repositoryURL, repositoryBranch *string
+		if err := rows.Scan(&item.ID, &item.OwnerID, &item.Name, &item.Description, &repositoryURL, &repositoryBranch, &item.CreatedAt); err != nil {
+			respond.Error(w, 500, "could not load projects")
+			return
+		}
+		if repositoryURL != nil {
+			item.RepositoryURL = a.decryptStoredValue(*repositoryURL)
+		}
+		if repositoryBranch != nil {
+			item.RepositoryBranch = a.decryptStoredValue(*repositoryBranch)
+		}
+		item.CanDelete = item.OwnerID == auth.UserID(r.Context())
 		result = append(result, item)
 	}
 	respond.JSON(w, 200, result)
+}
+
+func (a *App) getProject(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectID")
+	if !a.isMember(r, projectID) {
+		respond.Error(w, 403, "forbidden")
+		return
+	}
+
+	var project models.Project
+	var repositoryURL, repositoryBranch *string
+	err := a.db.QueryRow(r.Context(), `SELECT id,owner_id,name,description,repository_url,repository_branch,created_at FROM projects WHERE id=$1`, projectID).
+		Scan(&project.ID, &project.OwnerID, &project.Name, &project.Description, &repositoryURL, &repositoryBranch, &project.CreatedAt)
+	if err != nil {
+		respond.Error(w, 404, "project not found")
+		return
+	}
+	if repositoryURL != nil {
+		project.RepositoryURL = a.decryptStoredValue(*repositoryURL)
+	}
+	if repositoryBranch != nil {
+		project.RepositoryBranch = a.decryptStoredValue(*repositoryBranch)
+	}
+	project.CanDelete = project.OwnerID == auth.UserID(r.Context())
+	respond.JSON(w, 200, project)
+}
+
+func (a *App) deleteProject(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectID")
+	userID := auth.UserID(r.Context())
+	var ownerID string
+	if err := a.db.QueryRow(r.Context(), `SELECT owner_id FROM projects WHERE id=$1`, projectID).Scan(&ownerID); err != nil {
+		respond.Error(w, 404, "project not found")
+		return
+	}
+	if ownerID != userID {
+		respond.Error(w, 403, "only the project owner can delete this project")
+		return
+	}
+	var activeReviews bool
+	if err := a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM reviews WHERE project_id=$1 AND status IN ('queued','running'))`, projectID).Scan(&activeReviews); err != nil {
+		respond.Error(w, 500, "could not check active reviews")
+		return
+	}
+	if activeReviews {
+		respond.Error(w, 409, "wait for active reviews to finish before deleting this project")
+		return
+	}
+	if _, err := a.db.Exec(r.Context(), `DELETE FROM projects WHERE id=$1 AND owner_id=$2`, projectID, userID); err != nil {
+		respond.Error(w, 500, "could not delete project")
+		return
+	}
+	if err := a.reviews.DeleteProjectWorkspace(projectID); err != nil {
+		respond.Error(w, 500, "project was deleted, but its files could not be removed")
+		return
+	}
+	respond.JSON(w, 200, map[string]string{"status": "deleted"})
+}
+
+func (a *App) pullProjectRepository(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectID")
+	if !a.isMember(r, projectID) {
+		respond.Error(w, 403, "forbidden")
+		return
+	}
+
+	var repositoryURL, repositoryBranch *string
+	err := a.db.QueryRow(r.Context(), `SELECT repository_url,repository_branch FROM projects WHERE id=$1`, projectID).
+		Scan(&repositoryURL, &repositoryBranch)
+	if err != nil || repositoryURL == nil || repositoryBranch == nil {
+		respond.Error(w, 400, "this project is not linked to a Git repository")
+		return
+	}
+	branch := a.decryptStoredValue(*repositoryBranch)
+	if err := a.reviews.PullRepository(projectID, branch); err != nil {
+		respond.Error(w, 502, err.Error())
+		return
+	}
+	respond.JSON(w, 200, map[string]string{"status": "pulled", "branch": branch})
+}
+
+func (a *App) pushProjectRepository(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectID")
+	if !a.isMember(r, projectID) {
+		respond.Error(w, 403, "forbidden")
+		return
+	}
+
+	var input struct {
+		Branch       string `json:"branch"`
+		CreateBranch bool   `json:"createBranch"`
+	}
+	if respond.DecodeJSON(r, &input) != nil {
+		respond.Error(w, 400, "invalid request")
+		return
+	}
+	var repositoryURL *string
+	if err := a.db.QueryRow(r.Context(), `SELECT repository_url FROM projects WHERE id=$1`, projectID).Scan(&repositoryURL); err != nil || repositoryURL == nil {
+		respond.Error(w, 400, "this project is not linked to a Git repository")
+		return
+	}
+
+	var authorName, authorEmail string
+	if err := a.db.QueryRow(r.Context(), `SELECT name,email FROM users WHERE id=$1`, auth.UserID(r.Context())).Scan(&authorName, &authorEmail); err != nil {
+		respond.Error(w, 500, "could not load the current user")
+		return
+	}
+	branch, commit, err := a.reviews.PushRepository(projectID, input.Branch, input.CreateBranch, authorName, authorEmail)
+	if err != nil {
+		respond.Error(w, 502, err.Error())
+		return
+	}
+	if _, err := a.db.Exec(r.Context(), `UPDATE projects SET repository_branch=$2 WHERE id=$1`, projectID, a.encryptStoredValue(branch)); err != nil {
+		respond.Error(w, 500, "code was pushed, but the project branch could not be saved")
+		return
+	}
+	respond.JSON(w, 200, map[string]string{"status": "pushed", "branch": branch, "commit": commit})
 }
 
 func (a *App) listReviews(w http.ResponseWriter, r *http.Request) {
@@ -213,17 +364,68 @@ func (a *App) listReviews(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 	result := []models.Review{}
+	var projectOwnerID string
+	if err := a.db.QueryRow(r.Context(), `SELECT owner_id FROM projects WHERE id=$1`, projectID).Scan(&projectOwnerID); err != nil {
+		respond.Error(w, 500, "could not load reviews")
+		return
+	}
+	userID := auth.UserID(r.Context())
 	for rows.Next() {
 		var x models.Review
-		_ = rows.Scan(&x.ID, &x.ProjectID, &x.RequestedBy, &x.SourceType, &x.SourceName, &x.BranchName, &x.CommitSHA, &x.Status, &x.Summary, &x.FilesScanned, &x.CriticalCount, &x.HighCount, &x.MediumCount, &x.LowCount, &x.ErrorMessage, &x.CreatedAt, &x.CompletedAt)
+		if err := rows.Scan(&x.ID, &x.ProjectID, &x.RequestedBy, &x.SourceType, &x.SourceName, &x.BranchName, &x.CommitSHA, &x.Status, &x.Summary, &x.FilesScanned, &x.CriticalCount, &x.HighCount, &x.MediumCount, &x.LowCount, &x.ErrorMessage, &x.CreatedAt, &x.CompletedAt); err != nil {
+			respond.Error(w, 500, "could not load reviews")
+			return
+		}
 		x.SourceName = a.decryptStoredValue(x.SourceName)
 		if x.BranchName != nil {
 			branch := a.decryptStoredValue(*x.BranchName)
 			x.BranchName = &branch
 		}
+		x.WorkspacePath = reviewWorkspacePath(x.ProjectID, x.ID, x.SourceType)
+		x.CanDelete = x.RequestedBy == userID || projectOwnerID == userID
 		result = append(result, x)
 	}
+	if err := rows.Err(); err != nil {
+		respond.Error(w, 500, "could not load reviews")
+		return
+	}
 	respond.JSON(w, 200, result)
+}
+
+func (a *App) deleteReview(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectID")
+	reviewID := chi.URLParam(r, "reviewID")
+	userID := auth.UserID(r.Context())
+	if !a.isMember(r, projectID) {
+		respond.Error(w, 403, "forbidden")
+		return
+	}
+	var requestedBy, ownerID, sourceType, status string
+	err := a.db.QueryRow(r.Context(), `SELECT r.requested_by,p.owner_id,r.source_type,r.status FROM reviews r JOIN projects p ON p.id=r.project_id WHERE r.id=$1 AND r.project_id=$2`, reviewID, projectID).
+		Scan(&requestedBy, &ownerID, &sourceType, &status)
+	if err != nil {
+		respond.Error(w, 404, "review not found")
+		return
+	}
+	if requestedBy != userID && ownerID != userID {
+		respond.Error(w, 403, "only the review creator or project owner can delete this review")
+		return
+	}
+	if status == "queued" || status == "running" {
+		respond.Error(w, 409, "wait for the review to finish before deleting it")
+		return
+	}
+	if _, err := a.db.Exec(r.Context(), `DELETE FROM reviews WHERE id=$1 AND project_id=$2`, reviewID, projectID); err != nil {
+		respond.Error(w, 500, "could not delete review")
+		return
+	}
+	if sourceType != "git" {
+		if err := a.reviews.DeleteReviewWorkspace(projectID, reviewID); err != nil {
+			respond.Error(w, 500, "review was deleted, but its files could not be removed")
+			return
+		}
+	}
+	respond.JSON(w, 200, map[string]string{"status": "deleted"})
 }
 
 func (a *App) uploadReview(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +451,10 @@ func (a *App) uploadReview(w http.ResponseWriter, r *http.Request) {
 	}
 	reviewID := uuid.NewString()
 	uploadDir := filepath.Join(a.cfg.WorkDir, "uploads")
-	_ = os.MkdirAll(uploadDir, 0700)
+	if err := os.MkdirAll(uploadDir, 0700); err != nil {
+		respond.Error(w, 500, "could not prepare upload storage")
+		return
+	}
 	zipPath := filepath.Join(uploadDir, reviewID+".zip")
 	output, err := os.OpenFile(zipPath, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
@@ -257,17 +462,24 @@ func (a *App) uploadReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = io.Copy(output, file)
-	output.Close()
+	closeErr := output.Close()
 	if err != nil {
+		_ = os.Remove(zipPath)
+		respond.Error(w, 500, "could not store upload")
+		return
+	}
+	if closeErr != nil {
+		_ = os.Remove(zipPath)
 		respond.Error(w, 500, "could not store upload")
 		return
 	}
 	_, err = a.db.Exec(r.Context(), `INSERT INTO reviews(id,project_id,requested_by,source_type,source_name) VALUES($1,$2,$3,'upload',$4)`, reviewID, projectID, auth.UserID(r.Context()), a.encryptStoredValue(header.Filename))
 	if err != nil {
+		_ = os.Remove(zipPath)
 		respond.Error(w, 500, "could not create review")
 		return
 	}
-	go func() { defer os.Remove(zipPath); a.reviews.ProcessUpload(reviewID, zipPath) }()
+	go func() { defer os.Remove(zipPath); a.reviews.ProcessUpload(reviewID, projectID, zipPath) }()
 	respond.JSON(w, 202, map[string]string{"reviewId": reviewID, "status": "queued"})
 }
 
@@ -294,7 +506,10 @@ func (a *App) uploadSingleReview(w http.ResponseWriter, r *http.Request) {
 	}
 	reviewID := uuid.NewString()
 	uploadDir := filepath.Join(a.cfg.WorkDir, "uploads")
-	_ = os.MkdirAll(uploadDir, 0700)
+	if err := os.MkdirAll(uploadDir, 0700); err != nil {
+		respond.Error(w, 500, "could not prepare upload storage")
+		return
+	}
 	tempPath := filepath.Join(uploadDir, reviewID+"-"+safeReviewFilename(header.Filename))
 	output, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
@@ -303,16 +518,25 @@ func (a *App) uploadSingleReview(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err = io.Copy(output, file); err != nil {
 		output.Close()
+		_ = os.Remove(tempPath)
 		respond.Error(w, 500, "could not store upload")
 		return
 	}
-	output.Close()
+	if err := output.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		respond.Error(w, 500, "could not store upload")
+		return
+	}
 	_, err = a.db.Exec(r.Context(), `INSERT INTO reviews(id,project_id,requested_by,source_type,source_name) VALUES($1,$2,$3,'upload-file',$4)`, reviewID, projectID, auth.UserID(r.Context()), a.encryptStoredValue(header.Filename))
 	if err != nil {
+		_ = os.Remove(tempPath)
 		respond.Error(w, 500, "could not create review")
 		return
 	}
-	go func() { defer os.Remove(tempPath); a.reviews.ProcessSingleFile(reviewID, tempPath, header.Filename) }()
+	go func() {
+		defer os.Remove(tempPath)
+		a.reviews.ProcessSingleFile(reviewID, projectID, tempPath, header.Filename)
+	}()
 	respond.JSON(w, 202, map[string]string{"reviewId": reviewID, "status": "queued"})
 }
 
@@ -343,7 +567,10 @@ func (a *App) pasteReview(w http.ResponseWriter, r *http.Request) {
 	}
 	reviewID := uuid.NewString()
 	uploadDir := filepath.Join(a.cfg.WorkDir, "uploads")
-	_ = os.MkdirAll(uploadDir, 0700)
+	if err := os.MkdirAll(uploadDir, 0700); err != nil {
+		respond.Error(w, 500, "could not prepare upload storage")
+		return
+	}
 	tempPath := filepath.Join(uploadDir, reviewID+"-"+safeReviewFilename(filename))
 	if err := os.WriteFile(tempPath, []byte(input.Code), 0600); err != nil {
 		respond.Error(w, 500, "could not store pasted code")
@@ -351,10 +578,14 @@ func (a *App) pasteReview(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err := a.db.Exec(r.Context(), `INSERT INTO reviews(id,project_id,requested_by,source_type,source_name) VALUES($1,$2,$3,'paste',$4)`, reviewID, projectID, auth.UserID(r.Context()), a.encryptStoredValue(filename))
 	if err != nil {
+		_ = os.Remove(tempPath)
 		respond.Error(w, 500, "could not create review")
 		return
 	}
-	go func() { defer os.Remove(tempPath); a.reviews.ProcessSingleFile(reviewID, tempPath, filename) }()
+	go func() {
+		defer os.Remove(tempPath)
+		a.reviews.ProcessSingleFile(reviewID, projectID, tempPath, filename)
+	}()
 	respond.JSON(w, 202, map[string]string{"reviewId": reviewID, "status": "queued"})
 }
 
@@ -375,8 +606,31 @@ func (a *App) gitReview(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, 400, "invalid request")
 		return
 	}
-	if strings.TrimSpace(input.RepositoryURL) == "" {
-		respond.Error(w, 400, "repository URL is required")
+	input.RepositoryURL = strings.TrimSpace(input.RepositoryURL)
+	if err := reviewservice.ValidateGitRepositoryURL(input.RepositoryURL); err != nil {
+		respond.Error(w, 400, err.Error())
+		return
+	}
+	input.Branch = strings.TrimSpace(input.Branch)
+	if input.Branch == "" {
+		input.Branch = "main"
+	}
+	if err := reviewservice.ValidateGitBranch(input.Branch); err != nil {
+		respond.Error(w, 400, err.Error())
+		return
+	}
+	var linkedRepository *string
+	if err := a.db.QueryRow(r.Context(), `SELECT repository_url FROM projects WHERE id=$1`, projectID).Scan(&linkedRepository); err != nil {
+		respond.Error(w, 404, "project not found")
+		return
+	}
+	if linkedRepository != nil && a.decryptStoredValue(*linkedRepository) != input.RepositoryURL {
+		respond.Error(w, 409, "this project is already linked to a different repository")
+		return
+	}
+	if _, err := a.db.Exec(r.Context(), `UPDATE projects SET repository_url=$2,repository_branch=$3 WHERE id=$1`,
+		projectID, a.encryptStoredValue(input.RepositoryURL), a.encryptStoredValue(input.Branch)); err != nil {
+		respond.Error(w, 500, "could not save repository details")
 		return
 	}
 	reviewID := uuid.NewString()
@@ -386,9 +640,9 @@ func (a *App) gitReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(input.FeatureRequirements) == "" {
-		go a.reviews.ProcessGit(reviewID, input.RepositoryURL, input.Branch)
+		go a.reviews.ProcessGit(reviewID, projectID, input.RepositoryURL, input.Branch)
 	} else {
-		go a.reviews.ProcessGitFeature(reviewID, input.RepositoryURL, input.Branch, input.FeatureRequirements, input.CommitMessage, input.AutoPush)
+		go a.reviews.ProcessGitFeature(reviewID, projectID, input.RepositoryURL, input.Branch, input.FeatureRequirements, input.CommitMessage, input.AutoPush)
 	}
 	respond.JSON(w, 202, map[string]string{"reviewId": reviewID, "status": "queued"})
 }
@@ -404,13 +658,38 @@ func (a *App) getReview(w http.ResponseWriter, r *http.Request) {
 		respond.Error(w, 403, "forbidden")
 		return
 	}
+	var projectOwnerID string
+	if err := a.db.QueryRow(r.Context(), `SELECT owner_id FROM projects WHERE id=$1`, x.ProjectID).Scan(&projectOwnerID); err != nil {
+		respond.Error(w, 500, "could not load review permissions")
+		return
+	}
+	userID := auth.UserID(r.Context())
+	x.CanDelete = x.RequestedBy == userID || projectOwnerID == userID
 	x.SourceName = a.decryptStoredValue(x.SourceName)
 	if x.BranchName != nil {
 		branch := a.decryptStoredValue(*x.BranchName)
 		x.BranchName = &branch
 	}
+	x.WorkspacePath = reviewWorkspacePath(x.ProjectID, x.ID, x.SourceType)
 	respond.JSON(w, 200, x)
 }
+
+func reviewWorkspacePath(projectID, reviewID, sourceType string) string {
+	projectUUID, err := uuid.Parse(projectID)
+	if err != nil {
+		return ""
+	}
+	workspace := filepath.Join("projects", projectUUID.String())
+	if sourceType == "git" {
+		return filepath.ToSlash(filepath.Join(workspace, "repository"))
+	}
+	reviewUUID, err := uuid.Parse(reviewID)
+	if err != nil {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Join(workspace, "reviews", reviewUUID.String(), "source"))
+}
+
 func (a *App) listFindings(w http.ResponseWriter, r *http.Request) {
 	reviewID := chi.URLParam(r, "reviewID")
 	var projectID string
@@ -436,9 +715,87 @@ func (a *App) listFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	respond.JSON(w, 200, result)
 }
+
+func (a *App) listScannedFiles(w http.ResponseWriter, r *http.Request) {
+	reviewID := chi.URLParam(r, "reviewID")
+	var projectID, sourceType, status string
+	var filesPersisted bool
+	err := a.db.QueryRow(r.Context(), `SELECT project_id,source_type,status,files_persisted FROM reviews WHERE id=$1`, reviewID).
+		Scan(&projectID, &sourceType, &status, &filesPersisted)
+	if err != nil {
+		respond.Error(w, 404, "review not found")
+		return
+	}
+	if !a.isMember(r, projectID) {
+		respond.Error(w, 403, "forbidden")
+		return
+	}
+	if status != "completed" {
+		respond.JSON(w, 200, []models.ScannedFile{})
+		return
+	}
+	if !filesPersisted {
+		if err := a.reviews.BackfillScannedFiles(r.Context(), reviewID, projectID, sourceType); err != nil {
+			respond.Error(w, 500, "could not load scanned files from the saved review source")
+			return
+		}
+	}
+
+	rows, err := a.db.Query(r.Context(), `SELECT id,review_id,file_path,size_bytes FROM scanned_files WHERE review_id=$1 ORDER BY file_path`, reviewID)
+	if err != nil {
+		respond.Error(w, 500, "could not load scanned files")
+		return
+	}
+	defer rows.Close()
+	files := []models.ScannedFile{}
+	for rows.Next() {
+		var file models.ScannedFile
+		if err := rows.Scan(&file.ID, &file.ReviewID, &file.FilePath, &file.SizeBytes); err != nil {
+			respond.Error(w, 500, "could not load scanned files")
+			return
+		}
+		files = append(files, file)
+	}
+	if err := rows.Err(); err != nil {
+		respond.Error(w, 500, "could not load scanned files")
+		return
+	}
+	respond.JSON(w, 200, files)
+}
+
+func (a *App) getScannedFile(w http.ResponseWriter, r *http.Request) {
+	reviewID := chi.URLParam(r, "reviewID")
+	var projectID, status string
+	if err := a.db.QueryRow(r.Context(), `SELECT project_id,status FROM reviews WHERE id=$1`, reviewID).Scan(&projectID, &status); err != nil {
+		respond.Error(w, 404, "review not found")
+		return
+	}
+	if !a.isMember(r, projectID) {
+		respond.Error(w, 403, "forbidden")
+		return
+	}
+	if status != "completed" {
+		respond.Error(w, 409, "review files are not available until scanning completes")
+		return
+	}
+
+	var content []byte
+	err := a.db.QueryRow(r.Context(), `SELECT content FROM scanned_files WHERE id=$1 AND review_id=$2`,
+		chi.URLParam(r, "fileID"), reviewID).Scan(&content)
+	if err != nil {
+		respond.Error(w, 404, "scanned file not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(content)
+}
+
 func (a *App) isMember(r *http.Request, projectID string) bool {
 	var exists bool
-	_ = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2)`, projectID, auth.UserID(r.Context())).Scan(&exists)
+	_ = a.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.id=$1 AND (p.owner_id=$2 OR EXISTS(SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2)))`, projectID, auth.UserID(r.Context())).Scan(&exists)
 	return exists
 }
 

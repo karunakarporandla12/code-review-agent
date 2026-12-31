@@ -11,11 +11,14 @@ type User struct {
 }
 
 type Project struct {
-	ID          string    `json:"id"`
-	OwnerID     string    `json:"ownerId"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID               string    `json:"id"`
+	OwnerID          string    `json:"ownerId"`
+	Name             string    `json:"name"`
+	Description      string    `json:"description"`
+	RepositoryURL    string    `json:"repositoryUrl,omitempty"`
+	RepositoryBranch string    `json:"repositoryBranch,omitempty"`
+	CanDelete        bool      `json:"canDelete"`
+	CreatedAt        time.Time `json:"createdAt"`
 }
 
 type Review struct {
@@ -24,6 +27,8 @@ type Review struct {
 	RequestedBy   string     `json:"requestedBy"`
 	SourceType    string     `json:"sourceType"`
 	SourceName    string     `json:"sourceName"`
+	WorkspacePath string     `json:"workspacePath,omitempty"`
+	CanDelete     bool       `json:"canDelete"`
 	BranchName    *string    `json:"branchName,omitempty"`
 	CommitSHA     *string    `json:"commitSha,omitempty"`
 	Status        string     `json:"status"`
@@ -53,4 +58,11 @@ type Finding struct {
 	Source         string    `json:"source"`
 	Status         string    `json:"status"`
 	CreatedAt      time.Time `json:"createdAt"`
+}
+
+type ScannedFile struct {
+	ID        string `json:"id"`
+	ReviewID  string `json:"reviewId"`
+	FilePath  string `json:"filePath"`
+	SizeBytes int64  `json:"sizeBytes"`
 }

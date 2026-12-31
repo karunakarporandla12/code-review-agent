@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS projects (
     owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name VARCHAR(180) NOT NULL,
     description TEXT NOT NULL DEFAULT '',
+    repository_url TEXT,
+    repository_branch TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -41,7 +43,20 @@ CREATE TABLE IF NOT EXISTS reviews (
     low_count INTEGER NOT NULL DEFAULT 0,
     error_message TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    completed_at TIMESTAMPTZ
+    completed_at TIMESTAMPTZ,
+    files_persisted BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+ALTER TABLE reviews ADD COLUMN IF NOT EXISTS files_persisted BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS scanned_files (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    review_id UUID NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    file_path TEXT NOT NULL,
+    content BYTEA NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(review_id, file_path)
 );
 
 CREATE TABLE IF NOT EXISTS findings (
@@ -70,3 +85,4 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id);
 CREATE INDEX IF NOT EXISTS idx_reviews_project ON reviews(project_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_findings_review ON findings(review_id, severity);
+CREATE INDEX IF NOT EXISTS idx_scanned_files_review ON scanned_files(review_id, file_path);

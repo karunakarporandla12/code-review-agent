@@ -1,10 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api from "../api";
-import { Review } from "../types";
+import { Project, Review } from "../types";
 import "./ProjectPage.css";
 
 type ReviewMethod = "zip" | "single" | "paste" | "git";
+
+const getApiError = (error: unknown, fallback: string) => {
+    if (typeof error === "object" && error !== null && "response" in error) {
+        const response = (error as { response?: { data?: { error?: string } } }).response;
+        if (response?.data?.error) return response.data.error;
+    }
+    return fallback;
+};
 
 const ProjectPage = () => {
     const { projectId } = useParams();
@@ -20,13 +28,50 @@ const ProjectPage = () => {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
     const [reviews, setReviews] = useState<Review[]>([]);
+    const [project, setProject] = useState<Project | null>(null);
     const [uploadingZip, setUploadingZip] = useState(false);
     const [uploadingSingle, setUploadingSingle] = useState(false);
     const [pastingCode, setPastingCode] = useState(false);
     const [scanning, setScanning] = useState(false);
     const [loadingReviews, setLoadingReviews] = useState(true);
+    const [loadingProject, setLoadingProject] = useState(true);
+    const [deletingReview, setDeletingReview] = useState<string | null>(null);
+    const [repositoryAction, setRepositoryAction] = useState<"pull" | "push" | null>(null);
+    const [pushDialogOpen, setPushDialogOpen] = useState(false);
+    const [pushTarget, setPushTarget] = useState<"main" | "new">("main");
+    const [newBranch, setNewBranch] = useState("");
+    const [pushConfirmed, setPushConfirmed] = useState(false);
 
     const timerRef = useRef<number | null>(null);
+
+    const loadProject = useCallback(async () => {
+        if (!projectId) return;
+
+        try {
+            let projectData: Project | undefined;
+            try {
+                const response = await api.get<Project>(`/api/projects/${projectId}`);
+                projectData = response.data;
+            } catch (projectRequestError) {
+                console.warn("Individual project endpoint failed; trying the project list.", projectRequestError);
+                const response = await api.get<Project[]>("/api/projects");
+                projectData = response.data.find((item) => item.id === projectId);
+            }
+            if (!projectData) {
+                setError("Project not found or you do not have access to it.");
+                return;
+            }
+            setError("");
+            setProject(projectData);
+            if (projectData.repositoryUrl) setUrl(projectData.repositoryUrl);
+            if (projectData.repositoryBranch) setBranch(projectData.repositoryBranch);
+        } catch (requestError) {
+            console.error("Unable to load project:", requestError);
+            setError(getApiError(requestError, "Unable to load project details."));
+        } finally {
+            setLoadingProject(false);
+        }
+    }, [projectId]);
 
     const loadReviews = useCallback(async () => {
         if (!projectId) return;
@@ -34,7 +79,6 @@ const ProjectPage = () => {
         try {
             const response = await api.get<Review[]>(`/api/projects/${projectId}/reviews`);
             setReviews(response.data);
-            setError("");
         } catch (requestError) {
             console.error("Unable to load reviews:", requestError);
             setError("Unable to load review history.");
@@ -44,6 +88,15 @@ const ProjectPage = () => {
     }, [projectId]);
 
     useEffect(() => {
+        setProject(null);
+        setReviews([]);
+        setUrl("");
+        setBranch("main");
+        setError("");
+        setMessage("");
+        setLoadingProject(true);
+        setLoadingReviews(true);
+        loadProject();
         loadReviews();
         timerRef.current = window.setInterval(() => {
             loadReviews();
@@ -54,7 +107,7 @@ const ProjectPage = () => {
                 window.clearInterval(timerRef.current);
             }
         };
-    }, [loadReviews]);
+    }, [loadProject, loadReviews]);
 
     const handleZipUpload = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -157,12 +210,77 @@ const ProjectPage = () => {
             });
 
             setMessage("Git repository accepted successfully. Code review is now running.");
+            await loadProject();
             await loadReviews();
         } catch (requestError) {
             console.error("Git review failed:", requestError);
-            setError("Unable to review the repository. Check the repository URL and branch and try again.");
+            setError(getApiError(requestError, "Unable to review the repository. Check the repository URL and branch and try again."));
         } finally {
             setScanning(false);
+        }
+    };
+
+    const handlePullRepository = async () => {
+        if (!projectId) return;
+        try {
+            setRepositoryAction("pull");
+            setMessage("");
+            setError("");
+            const response = await api.post<{ branch: string }>(`/api/projects/${projectId}/repository/pull`);
+            setMessage(`Pulled the latest changes from ${response.data.branch}.`);
+        } catch (requestError) {
+            console.error("Repository pull failed:", requestError);
+            setError(getApiError(requestError, "Unable to pull the latest repository changes."));
+        } finally {
+            setRepositoryAction(null);
+        }
+    };
+
+    const handleDeleteReview = async (review: Review) => {
+        const confirmationMessage =
+            review.sourceType === "git"
+                ? "Delete this Git review record? The project's shared repository checkout will be kept."
+                : "Permanently delete this review and its saved files?";
+        if (!projectId || !window.confirm(confirmationMessage)) return;
+        try {
+            setDeletingReview(review.id);
+            setMessage("");
+            setError("");
+            await api.delete(`/api/projects/${projectId}/reviews/${review.id}`);
+            setMessage(
+                review.sourceType === "git"
+                    ? "Git review deleted. The shared repository checkout was kept."
+                    : "Review and its saved files were deleted."
+            );
+            await loadReviews();
+        } catch (requestError) {
+            console.error("Review deletion failed:", requestError);
+            setError(getApiError(requestError, "Unable to delete this review."));
+        } finally {
+            setDeletingReview(null);
+        }
+    };
+
+    const handlePushRepository = async (event: React.FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!projectId || !pushConfirmed || (pushTarget === "new" && !newBranch.trim())) return;
+        try {
+            setRepositoryAction("push");
+            setMessage("");
+            setError("");
+            const response = await api.post<{ branch: string; commit: string }>(`/api/projects/${projectId}/repository/push`, {
+                branch: pushTarget === "new" ? newBranch.trim() : "main",
+                createBranch: pushTarget === "new",
+            });
+            setPushDialogOpen(false);
+            setPushConfirmed(false);
+            setMessage(`Pushed commit ${response.data.commit} to ${response.data.branch}.`);
+            await loadProject();
+        } catch (requestError) {
+            console.error("Repository push failed:", requestError);
+            setError(getApiError(requestError, "Unable to push changes. Check the branch and repository credentials."));
+        } finally {
+            setRepositoryAction(null);
         }
     };
 
@@ -185,28 +303,49 @@ const ProjectPage = () => {
         if (activeMethod === "zip") {
             return (
                 <form className="review-method-form" onSubmit={handleZipUpload}>
-                    <div className="selected-method-heading">
-                        <div className="selected-method-icon zip">
+
+                    <div className="upload-card">
+    <div className="upload-card-left">
+        <div className="selected-method-icon zip">
                             <i className="bi bi-cloud-arrow-up"></i>
                         </div>
-                        <div>
-                            <h2>Upload project ZIP</h2>
-                            <p>Upload a full project archive to review the entire codebase in one pass.</p>
-                        </div>
-                    </div>
 
-                    <label htmlFor="projectZipFile" className="project-field-label">Project file</label>
-                    <div className={`project-file-dropzone ${zipFile ? "has-file" : ""}`}>
-                        <div className="project-dropzone-icon">
-                            <i className="bi bi-file-earmark-zip"></i>
-                        </div>
-                        <div className="project-dropzone-content">
-                            <strong>{zipFile ? zipFile.name : "Choose your project ZIP"}</strong>
-                            <span>{zipFile ? "Project is ready to upload" : "Select a .zip file from your computer"}</span>
-                        </div>
-                        <label htmlFor="projectZipFile" className="project-browse-button">Browse</label>
-                        <input id="projectZipFile" name="file" type="file" accept=".zip" onChange={(event) => setZipFile(event.target.files?.[0] || null)} />
-                    </div>
+        <div>
+            <h3>Upload Project ZIP</h3>
+
+            <p>
+                Upload a full project archive to review
+                the entire codebase in one pass.
+            </p>
+        </div>
+    </div>
+
+    <div className="upload-card-right">
+        <div className="selected-file">
+            {zipFile
+                ? zipFile.name
+                : "Choose Project ZIP"}
+        </div>
+
+        <label
+            htmlFor="projectZipFile"
+            className="browse-button"
+        >
+            Browse
+        </label>
+
+        <input
+            id="projectZipFile"
+            type="file"
+            accept=".zip"
+            onChange={(event) =>
+                setZipFile(
+                    event.target.files?.[0] || null
+                )
+            }
+        />
+    </div>
+</div>
 
                     <div className="review-form-footer">
                         <div className="review-form-note">
@@ -234,7 +373,7 @@ const ProjectPage = () => {
         if (activeMethod === "single") {
             return (
                 <form className="review-method-form" onSubmit={handleSingleFileUpload}>
-                    <div className="selected-method-heading">
+                    {/* <div className="selected-method-heading">
                         <div className="selected-method-icon file">
                             <i className="bi bi-file-earmark-code"></i>
                         </div>
@@ -255,7 +394,64 @@ const ProjectPage = () => {
                         </div>
                         <label htmlFor="projectSingleFile" className="project-browse-button">Browse</label>
                         <input id="projectSingleFile" name="file" type="file" onChange={(event) => setSingleFile(event.target.files?.[0] || null)} />
-                    </div>
+                    </div> */}
+
+                    <div className="horizontal-upload-layout">
+
+    <div className="horizontal-upload-left">
+        <div className="selected-method-icon file">
+            <i className="bi bi-file-earmark-code"></i>
+        </div>
+
+        <div>
+            <h2>Upload source file</h2>
+
+            <p>
+                Review one uploaded source file such as
+                JavaScript, TypeScript, Python, Go, Java,
+                SQL, JSON, or configuration files.
+            </p>
+        </div>
+    </div>
+
+    <div
+        className={`horizontal-upload-right ${
+            singleFile ? "has-file" : ""
+        }`}
+    >
+        <strong>
+            {singleFile
+                ? singleFile.name
+                : "Choose source file"}
+        </strong>
+
+        <span>
+            {singleFile
+                ? "File ready for review"
+                : ".js, .ts, .tsx, .py, .go, .java, .sql, .json"}
+        </span>
+
+        <label
+            htmlFor="projectSingleFile"
+            className="project-browse-button"
+        >
+            Browse
+        </label>
+
+        <input
+            id="projectSingleFile"
+            name="file"
+            type="file"
+            accept=".js,.ts,.tsx,.py,.go,.java,.cs,.sql,.yml,.yaml,.json,.sh,.txt"
+            onChange={(event) =>
+                setSingleFile(
+                    event.target.files?.[0] || null
+                )
+            }
+        />
+    </div>
+
+</div>
 
                     <div className="review-form-footer">
                         <div className="review-form-note">
@@ -321,7 +517,7 @@ const ProjectPage = () => {
                     </div>
 
                     <div className="project-form-group">
-                        <label className="project-field-label">Code</label>
+                        <label htmlFor="pasteCode" className="project-field-label">Code</label>
                         <div className="paste-code-editor">
                             <div className="paste-code-editor-header">
                                 <div className="editor-dots">
@@ -332,7 +528,7 @@ const ProjectPage = () => {
                                 <span>snippet</span>
                                 <span>{filename || "untitled"}</span>
                             </div>
-                            <textarea className="paste-code-textarea" value={code} onChange={(event) => setCode(event.target.value)} placeholder="Paste code here..." />
+                            <textarea id="pasteCode" className="paste-code-textarea" value={code} onChange={(event) => setCode(event.target.value)} placeholder="Paste code here..." />
                         </div>
                     </div>
 
@@ -471,6 +667,123 @@ const ProjectPage = () => {
                     </div>
                 )}
 
+                {project?.repositoryUrl && (
+                    <section className="repository-sync-panel">
+                        <div className="repository-sync-info">
+                            <div className="repository-sync-icon">
+                                <i className="bi bi-github"></i>
+                            </div>
+                            <div className="repository-sync-details">
+                                <span className="repository-sync-label">LINKED REPOSITORY</span>
+                                <a href={project.repositoryUrl} target="_blank" rel="noreferrer">
+                                    {project.repositoryUrl}
+                                    <i className="bi bi-box-arrow-up-right"></i>
+                                </a>
+                                <span className="repository-sync-branch">
+                                    <i className="bi bi-diagram-2"></i>
+                                    {project.repositoryBranch || "main"}
+                                </span>
+                            </div>
+                        </div>
+                        <div className="repository-sync-actions">
+                            <button
+                                type="button"
+                                className="repository-secondary-button"
+                                onClick={handlePullRepository}
+                                disabled={loadingProject || repositoryAction !== null}
+                            >
+                                {repositoryAction === "pull" ? <span className="project-spinner small"></span> : <i className="bi bi-arrow-down-circle"></i>}
+                                Pull latest
+                            </button>
+                            <button
+                                type="button"
+                                className="project-primary-button"
+                                onClick={() => {
+                                    setPushTarget("main");
+                                    setPushConfirmed(false);
+                                    setPushDialogOpen(true);
+                                }}
+                                disabled={loadingProject || repositoryAction !== null}
+                            >
+                                <i className="bi bi-arrow-up-circle"></i>
+                                Push changes
+                            </button>
+                        </div>
+                    </section>
+                )}
+
+                {pushDialogOpen && (
+                    <div className="repository-modal-backdrop" role="presentation">
+                        <section
+                            className="repository-push-dialog"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="repositoryPushTitle"
+                        >
+                            <div className="repository-dialog-header">
+                                <div className="repository-dialog-icon"><i className="bi bi-cloud-arrow-up"></i></div>
+                                <button type="button" className="repository-dialog-close" onClick={() => setPushDialogOpen(false)} aria-label="Close dialog">
+                                    <i className="bi bi-x-lg"></i>
+                                </button>
+                            </div>
+                            <h2 id="repositoryPushTitle">Push project changes</h2>
+                            <p>Changes in the project checkout will be staged and committed before pushing to GitHub.</p>
+                            <form onSubmit={handlePushRepository}>
+                                <fieldset className="repository-branch-options">
+                                    <legend>Choose where to push</legend>
+                                    <label className={pushTarget === "main" ? "selected" : ""}>
+                                        <input type="radio" name="pushTarget" value="main" checked={pushTarget === "main"} onChange={() => setPushTarget("main")} />
+                                        <span>
+                                            <strong>Push to main</strong>
+                                            <small>Send this commit directly to the main branch.</small>
+                                        </span>
+                                    </label>
+                                    <label className={pushTarget === "new" ? "selected" : ""}>
+                                        <input type="radio" name="pushTarget" value="new" checked={pushTarget === "new"} onChange={() => setPushTarget("new")} />
+                                        <span>
+                                            <strong>Create a new branch</strong>
+                                            <small>Create the branch on GitHub and push changes to it.</small>
+                                        </span>
+                                    </label>
+                                </fieldset>
+                                {pushTarget === "new" && (
+                                    <div className="project-form-group repository-new-branch">
+                                        <label htmlFor="newRepositoryBranch" className="project-field-label">New branch name</label>
+                                        <div className="project-input-wrapper">
+                                            <i className="bi bi-diagram-2"></i>
+                                            <input
+                                                id="newRepositoryBranch"
+                                                className="project-input"
+                                                placeholder="feature/my-changes"
+                                                value={newBranch}
+                                                onChange={(event) => setNewBranch(event.target.value)}
+                                                required
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                <label className="repository-push-confirm">
+                                    <input type="checkbox" checked={pushConfirmed} onChange={(event) => setPushConfirmed(event.target.checked)} />
+                                    I confirm that I want to commit and push these project changes.
+                                </label>
+                                <div className="repository-dialog-actions">
+                                    <button type="button" className="repository-secondary-button" onClick={() => setPushDialogOpen(false)} disabled={repositoryAction !== null}>
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        className="project-primary-button"
+                                        disabled={!pushConfirmed || (pushTarget === "new" && !newBranch.trim()) || repositoryAction !== null}
+                                    >
+                                        {repositoryAction === "push" ? <span className="project-spinner small"></span> : <i className="bi bi-arrow-up-circle"></i>}
+                                        Push changes
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+                    </div>
+                )}
+
                 <div className="review-selection-section">
                     <div className="review-selection-heading">
                         <span className="review-section-label">REVIEW METHOD</span>
@@ -478,7 +791,7 @@ const ProjectPage = () => {
                         <p>Upload a project archive, a single file, paste code, or connect a Git repository.</p>
                     </div>
 
-                    <div className="review-method-tabs">
+                    {/* <div className="review-method-tabs">
                         {[
                             { id: "zip", label: "ZIP File", desc: "Full project upload", icon: "bi-cloud-arrow-up" },
                             { id: "single", label: "Single File", desc: "One source file", icon: "bi-file-earmark-code" },
@@ -503,7 +816,25 @@ const ProjectPage = () => {
                                 </div>
                             </button>
                         ))}
-                    </div>
+                    </div> */}
+
+                    <div className="review-method-dropdown-wrapper">
+    <label htmlFor="reviewMethod" className="project-field-label">
+        Select Review Type
+    </label>
+
+    <select
+        id="reviewMethod"
+        className="review-method-dropdown"
+        value={activeMethod}
+        onChange={(e) => setActiveMethod(e.target.value as ReviewMethod)}
+    >
+        <option value="git">Git Repository</option>
+        <option value="zip">ZIP File</option>
+        <option value="single">Single File</option>
+        <option value="paste">Paste Code</option>
+    </select>
+</div>
 
                     <div className="review-method-content">{renderMethodContent()}</div>
                 </div>
@@ -563,7 +894,14 @@ const ProjectPage = () => {
                                                     <div className="review-table-source-icon">
                                                         <i className={`bi ${getSourceIcon(review.sourceName)}`}></i>
                                                     </div>
-                                                    <span>{review.sourceName}</span>
+                                                    <div className="review-source-details">
+                                                        <span>{review.sourceName}</span>
+                                                        {review.workspacePath && (
+                                                            <small title={`Workspace path relative to WORK_DIR: ${review.workspacePath}`}>
+                                                                Workspace: {review.workspacePath}
+                                                            </small>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </td>
                                             <td>
@@ -572,16 +910,42 @@ const ProjectPage = () => {
                                                     {review.status}
                                                 </span>
                                             </td>
-                                            <td><span className="review-file-count">{review.filesScanned}</span></td>
+                                            <td>
+                                                <div className="review-file-count-cell">
+                                                    <span className="review-file-count">{review.filesScanned}</span>
+                                                    {review.filesScanned > 0 && (
+                                                        <Link
+                                                            to={`/reviews/${review.id}#scanned-files`}
+                                                            className="review-browse-files"
+                                                        >
+                                                            Browse files
+                                                        </Link>
+                                                    )}
+                                                </div>
+                                            </td>
                                             <td><span className={`severity-value critical ${review.criticalCount > 0 ? "has-issues" : ""}`}>{review.criticalCount}</span></td>
                                             <td><span className={`severity-value high ${review.highCount > 0 ? "has-issues" : ""}`}>{review.highCount}</span></td>
                                             <td><span className={`severity-value medium ${review.mediumCount > 0 ? "has-issues" : ""}`}>{review.mediumCount}</span></td>
                                             <td><span className={`severity-value low ${review.lowCount > 0 ? "has-issues" : ""}`}>{review.lowCount}</span></td>
                                             <td>
-                                                <Link to={`/reviews/${review.id}`} className="review-open-button">
-                                                    View report
-                                                    <i className="bi bi-arrow-right"></i>
-                                                </Link>
+                                                <div className="review-row-actions">
+                                                    <Link to={`/reviews/${review.id}`} className="review-open-button">
+                                                        View report
+                                                        <i className="bi bi-arrow-right"></i>
+                                                    </Link>
+                                                    {review.canDelete && (
+                                                        <button
+                                                            type="button"
+                                                            className="review-delete-button"
+                                                            onClick={() => handleDeleteReview(review)}
+                                                            disabled={deletingReview === review.id}
+                                                            aria-label={`Delete review ${review.sourceName}`}
+                                                        >
+                                                            <i className="bi bi-trash3"></i>
+                                                            {deletingReview === review.id ? "Deleting..." : "Delete"}
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                         </tr>
                                     ))}

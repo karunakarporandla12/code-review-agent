@@ -59,6 +59,7 @@ services:
 
     environment:
       PORT: "8080"
+      WORK_DIR: /app/data/work
       DATABASE_URL: "postgres://postgres:postgres@postgres:5432/code_review_agent?sslmode=disable"
       # DATABASE_URL: "postgres://code_review_user:code_review_password@postgres:5432/code_review?sslmode=disable"
 
@@ -71,6 +72,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+    volumes:
+      - ./backend/data/work:/app/data/work
 
     ports:
       - "8080:8080"

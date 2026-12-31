@@ -421,6 +421,7 @@ const createEmptyGeneratorForm = () => ({
 const DashboardPage = () => {
     const navigate = useNavigate();
 
+    const [activeSection, setActiveSection] = useState("review");
     const [items, setItems] = useState([]);
     const [generatedApps, setGeneratedApps] = useState([]);
 
@@ -429,12 +430,13 @@ const DashboardPage = () => {
 
     const [loading, setLoading] = useState(true);
     const [creating, setCreating] = useState(false);
+    const [deletingProject, setDeletingProject] = useState(null);
+    const [projectToDelete, setProjectToDelete] = useState(null);
+    const [deleteError, setDeleteError] = useState("");
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
 
-    const [showGeneratorModal, setShowGeneratorModal] =
-        useState(false);
-
+    const [showGeneratorModal, setShowGeneratorModal] = useState(false);
     const [generatorForm, setGeneratorForm] = useState(
         createEmptyGeneratorForm()
     );
@@ -490,35 +492,41 @@ const DashboardPage = () => {
         }
 
         const handleEscapeKey = (event) => {
-            if (
-                event.key === "Escape" &&
-                !generating
-            ) {
+            if (event.key === "Escape" && !generating) {
                 setShowGeneratorModal(false);
                 setGeneratorError("");
             }
         };
 
-        document.addEventListener(
-            "keydown",
-            handleEscapeKey
-        );
-
-        document.body.classList.add(
-            "dashboard-modal-open"
-        );
+        document.addEventListener("keydown", handleEscapeKey);
+        document.body.classList.add("dashboard-modal-open");
 
         return () => {
-            document.removeEventListener(
-                "keydown",
-                handleEscapeKey
-            );
-
-            document.body.classList.remove(
-                "dashboard-modal-open"
-            );
+            document.removeEventListener("keydown", handleEscapeKey);
+            document.body.classList.remove("dashboard-modal-open");
         };
     }, [showGeneratorModal, generating]);
+
+    useEffect(() => {
+        if (!projectToDelete) {
+            return undefined;
+        }
+
+        const handleEscapeKey = (event) => {
+            if (event.key === "Escape" && !deletingProject) {
+                setProjectToDelete(null);
+                setDeleteError("");
+            }
+        };
+
+        document.addEventListener("keydown", handleEscapeKey);
+        document.body.classList.add("dashboard-modal-open");
+
+        return () => {
+            document.removeEventListener("keydown", handleEscapeKey);
+            document.body.classList.remove("dashboard-modal-open");
+        };
+    }, [projectToDelete, deletingProject]);
 
     const createProject = async (event) => {
         event.preventDefault();
@@ -563,11 +571,31 @@ const DashboardPage = () => {
         }
     };
 
-    const openGeneratorModal = () => {
-        setGeneratorForm(
-            createEmptyGeneratorForm()
-        );
+    const deleteProject = async () => {
+        if (!projectToDelete) return;
 
+        try {
+            setDeletingProject(projectToDelete.id);
+            setDeleteError("");
+            setError("");
+            setSuccess("");
+            await api.delete(`/api/projects/${projectToDelete.id}`);
+            setProjectToDelete(null);
+            setSuccess("Project and its saved files were deleted.");
+            await loadProjects();
+        } catch (requestError) {
+            console.error("Failed to delete project:", requestError);
+            setDeleteError(
+                requestError?.response?.data?.error ||
+                    "Unable to delete the project. Please try again."
+            );
+        } finally {
+            setDeletingProject(null);
+        }
+    };
+
+    const openGeneratorModal = () => {
+        setGeneratorForm(createEmptyGeneratorForm());
         setGeneratorError("");
         setError("");
         setSuccess("");
@@ -581,10 +609,7 @@ const DashboardPage = () => {
 
         setShowGeneratorModal(false);
         setGeneratorError("");
-
-        setGeneratorForm(
-            createEmptyGeneratorForm()
-        );
+        setGeneratorForm(createEmptyGeneratorForm());
     };
 
     const handleGeneratorInputChange = (event) => {
@@ -642,7 +667,6 @@ const DashboardPage = () => {
             });
 
             setShowGeneratorModal(false);
-
             setGeneratorForm(
                 createEmptyGeneratorForm()
             );
@@ -740,14 +764,16 @@ const DashboardPage = () => {
                         <span>Dashboard</span>
                     </div>
 
-                    <h1>Projects</h1>
+                    <h1>
+                        {activeSection === "review"
+                            ? "Code Review"
+                            : "Create Project"}
+                    </h1>
 
                     <p>
-                        Create and manage projects,
-                        upload source code, generate
-                        applications from requirements,
-                        or start a review from a Git
-                        repository.
+                        {activeSection === "review"
+                            ? "Create or open a project, then review code from a ZIP, source file, pasted snippet, or GitHub repository."
+                            : "Generate a new application from your requirements and manage your previously generated projects."}
                     </p>
                 </div>
 
@@ -757,14 +783,59 @@ const DashboardPage = () => {
                     </div>
 
                     <div>
-                        <span>Total Projects</span>
+                        <span>
+                            {activeSection === "review"
+                                ? "Review Projects"
+                                : "Generated Projects"}
+                        </span>
 
                         <strong>
-                            {items.length +
-                                generatedApps.length}
+                            {activeSection === "review"
+                                ? items.length
+                                : generatedApps.length}
                         </strong>
                     </div>
                 </div>
+            </div>
+
+            <div className="dashboard-section-tabs" role="group" aria-label="Project workspace">
+                <button
+                    type="button"
+                    aria-pressed={activeSection === "review"}
+                    className={`dashboard-section-tab ${activeSection === "review" ? "active" : ""}`}
+                    onClick={() => {
+                        if (!generating) {
+                            setShowGeneratorModal(false);
+                            setActiveSection("review");
+                        }
+                    }}
+                    disabled={generating}
+                >
+                    <span className="dashboard-section-tab-icon">
+                        <i className="bi bi-shield-check"></i>
+                    </span>
+                    <span className="dashboard-section-tab-copy">
+                        <strong>Review</strong>
+                        <small>Projects, code and review history</small>
+                    </span>
+                    <span className="dashboard-section-tab-count">{items.length}</span>
+                </button>
+
+                <button
+                    type="button"
+                    aria-pressed={activeSection === "create"}
+                    className={`dashboard-section-tab ${activeSection === "create" ? "active" : ""}`}
+                    onClick={() => setActiveSection("create")}
+                >
+                    <span className="dashboard-section-tab-icon">
+                        <i className="bi bi-stars"></i>
+                    </span>
+                    <span className="dashboard-section-tab-copy">
+                        <strong>Create Project</strong>
+                        <small>Generate and manage applications</small>
+                    </span>
+                    <span className="dashboard-section-tab-count">{generatedApps.length}</span>
+                </button>
             </div>
 
             {error && (
@@ -805,6 +876,7 @@ const DashboardPage = () => {
                 </div>
             )}
 
+            {activeSection === "review" && (
             <section className="dashboard-card">
                 <div className="dashboard-card-heading">
                     <div className="dashboard-card-icon">
@@ -812,7 +884,7 @@ const DashboardPage = () => {
                     </div>
 
                     <div>
-                        <h2>Create New Project</h2>
+                        <h2>Add a project to review</h2>
 
                         <p>
                             Add a project to start
@@ -895,13 +967,15 @@ const DashboardPage = () => {
                         ) : (
                             <>
                                 <i className="bi bi-plus-lg"></i>
-                                <span>Create Project</span>
+                                <span>Create Review Project</span>
                             </>
                         )}
                     </button>
                 </form>
             </section>
+            )}
 
+            {activeSection === "create" && (
             <section className="generator-launch-card">
                 <div className="generator-launch-content">
                     <div className="generator-launch-icon">
@@ -910,7 +984,7 @@ const DashboardPage = () => {
 
                     <div>
                         <h2>
-                            Generate App From Prompt
+                            Create a new application
                         </h2>
 
                         <p>
@@ -930,11 +1004,13 @@ const DashboardPage = () => {
                     <i className="bi bi-magic"></i>
 
                     <span>
-                        Open App Generator
+                        Create New Project
                     </span>
                 </button>
             </section>
+            )}
 
+            {activeSection === "create" && (
             <section className="projects-section generated-projects-section">
                 <div className="projects-section-header">
                     <div>
@@ -985,7 +1061,7 @@ const DashboardPage = () => {
                         </h3>
 
                         <p>
-                            Use Open App Generator to
+                            Use Create New Project to
                             create an application from
                             requirements.
                         </p>
@@ -1075,7 +1151,9 @@ const DashboardPage = () => {
                     </div>
                 )}
             </section>
+            )}
 
+            {activeSection === "review" && (
             <section className="projects-section">
                 <div className="projects-section-header">
                     <div>
@@ -1184,6 +1262,21 @@ const DashboardPage = () => {
 
                                             <i className="bi bi-arrow-right"></i>
                                         </Link>
+                                        {project.canDelete && (
+                                            <button
+                                                type="button"
+                                                className="delete-project-button"
+                                                onClick={() => {
+                                                    setDeleteError("");
+                                                    setProjectToDelete(project);
+                                                }}
+                                                disabled={deletingProject === project.id}
+                                                aria-label={`Delete ${project.name}`}
+                                            >
+                                                <i className="bi bi-trash3"></i>
+                                                {deletingProject === project.id ? "Deleting..." : "Delete"}
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             ))}
@@ -1191,8 +1284,9 @@ const DashboardPage = () => {
                     </div>
                 )}
             </section>
+            )}
 
-            {showGeneratorModal && (
+            {activeSection === "create" && showGeneratorModal && (
                 <div className="generator-modal-overlay">
                     <div
                         className="generator-modal"
@@ -1476,6 +1570,98 @@ const DashboardPage = () => {
                             </div>
                         </form>
                     </div>
+                </div>
+            )}
+
+            {projectToDelete && (
+                <div
+                    className="generator-modal-overlay project-delete-overlay"
+                    role="presentation"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget && !deletingProject) {
+                            setProjectToDelete(null);
+                            setDeleteError("");
+                        }
+                    }}
+                >
+                    <section
+                        className="project-delete-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="projectDeleteTitle"
+                        aria-describedby="projectDeleteDescription"
+                    >
+                        <div className="project-delete-header">
+                            <div className="project-delete-icon">
+                                <i className="bi bi-trash3"></i>
+                            </div>
+                            <button
+                                type="button"
+                                className="generator-close-button"
+                                onClick={() => {
+                                    if (!deletingProject) {
+                                        setProjectToDelete(null);
+                                        setDeleteError("");
+                                    }
+                                }}
+                                disabled={Boolean(deletingProject)}
+                                aria-label="Close delete project dialog"
+                            >
+                                <i className="bi bi-x-lg"></i>
+                            </button>
+                        </div>
+
+                        <h2 id="projectDeleteTitle">Delete project?</h2>
+                        <p id="projectDeleteDescription">
+                            You are about to permanently delete{" "}
+                            <strong>{projectToDelete.name}</strong>, including its review history,
+                            findings, uploaded source files, and repository checkout.
+                        </p>
+                        <div className="project-delete-warning">
+                            <i className="bi bi-exclamation-triangle"></i>
+                            <span>This action cannot be undone.</span>
+                        </div>
+
+                        {deleteError && (
+                            <div className="project-delete-error" role="alert">
+                                <i className="bi bi-exclamation-circle"></i>
+                                <span>{deleteError}</span>
+                            </div>
+                        )}
+
+                        <div className="project-delete-actions">
+                            <button
+                                type="button"
+                                className="generator-cancel-button"
+                                autoFocus
+                                onClick={() => {
+                                    setProjectToDelete(null);
+                                    setDeleteError("");
+                                }}
+                                disabled={Boolean(deletingProject)}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="project-delete-confirm-button"
+                                onClick={deleteProject}
+                                disabled={Boolean(deletingProject)}
+                            >
+                                {deletingProject ? (
+                                    <>
+                                        <span className="project-spinner small"></span>
+                                        Deleting...
+                                    </>
+                                ) : (
+                                    <>
+                                        <i className="bi bi-trash3"></i>
+                                        Delete project
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </section>
                 </div>
             )}
         </div>

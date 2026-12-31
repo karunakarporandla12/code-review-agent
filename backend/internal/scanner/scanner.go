@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,6 +20,11 @@ type Finding struct {
 	Recommendation string
 	CodeExcerpt    string
 	Source         string
+}
+
+type ScannedFile struct {
+	Path    string
+	Content []byte
 }
 
 type Rule struct {
@@ -48,6 +54,11 @@ var allowedExt = map[string]bool{
 }
 
 func Scan(root string) ([]Finding, int, error) {
+	findings, filesScanned, err := ScanWithFileHandler(root, nil)
+	return findings, filesScanned, err
+}
+
+func ScanWithFileHandler(root string, onFile func(ScannedFile) error) ([]Finding, int, error) {
 	findings := []Finding{}
 	filesScanned := 0
 	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
@@ -61,19 +72,33 @@ func Scan(root string) ([]Finding, int, error) {
 			}
 			return nil
 		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
 		if info.Size() > 1024*1024 || !allowedExt[strings.ToLower(filepath.Ext(path))] {
 			return nil
 		}
-		filesScanned++
-		relative, _ := filepath.Rel(root, path)
-		file, err := os.Open(path)
+		content, err := os.ReadFile(path)
 		if err != nil {
+			return err
+		}
+		if len(content) > 1024*1024 {
 			return nil
 		}
-		defer file.Close()
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relative = filepath.ToSlash(relative)
+		if onFile != nil {
+			if err := onFile(ScannedFile{Path: relative, Content: content}); err != nil {
+				return err
+			}
+		}
+		filesScanned++
 		lineNo := 0
-		input := bufio.NewScanner(file)
-		input.Buffer(make([]byte, 64*1024), 1024*1024)
+		input := bufio.NewScanner(bytes.NewReader(content))
+		input.Buffer(make([]byte, 64*1024), 2*1024*1024)
 		for input.Scan() {
 			lineNo++
 			line := input.Text()
@@ -88,7 +113,7 @@ func Scan(root string) ([]Finding, int, error) {
 				}
 			}
 		}
-		return nil
+		return input.Err()
 	})
 	return findings, filesScanned, err
 }
