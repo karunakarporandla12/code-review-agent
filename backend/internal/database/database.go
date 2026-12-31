@@ -88,8 +88,14 @@ func EnsureSchema(ctx context.Context, db *pgxpool.Pool) error {
 			owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			name TEXT NOT NULL,
 			description TEXT DEFAULT '',
+			repository_url TEXT,
+			repository_branch TEXT,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+
+		`ALTER TABLE projects ADD COLUMN IF NOT EXISTS repository_url TEXT`,
+
+		`ALTER TABLE projects ADD COLUMN IF NOT EXISTS repository_branch TEXT`,
 
 		`CREATE TABLE IF NOT EXISTS project_members (
 			project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -115,7 +121,20 @@ func EnsureSchema(ctx context.Context, db *pgxpool.Pool) error {
 			low_count INTEGER NOT NULL DEFAULT 0,
 			error_message TEXT DEFAULT '',
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			completed_at TIMESTAMPTZ
+			completed_at TIMESTAMPTZ,
+			files_persisted BOOLEAN NOT NULL DEFAULT FALSE
+		)`,
+
+		`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS files_persisted BOOLEAN NOT NULL DEFAULT FALSE`,
+
+		`CREATE TABLE IF NOT EXISTS scanned_files (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			review_id UUID NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+			file_path TEXT NOT NULL,
+			content BYTEA NOT NULL,
+			size_bytes BIGINT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE(review_id, file_path)
 		)`,
 
 		`CREATE TABLE IF NOT EXISTS findings (
@@ -193,6 +212,9 @@ func EnsureSchema(ctx context.Context, db *pgxpool.Pool) error {
 
 		`CREATE INDEX IF NOT EXISTS idx_findings_review_id
 			ON findings(review_id)`,
+
+		`CREATE INDEX IF NOT EXISTS idx_scanned_files_review
+			ON scanned_files(review_id, file_path)`,
 
 		`CREATE INDEX IF NOT EXISTS idx_generated_projects_owner_id
 			ON generated_projects(owner_id)`,

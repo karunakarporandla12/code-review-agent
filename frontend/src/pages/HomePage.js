@@ -9,165 +9,315 @@ import {
 } from "react-bootstrap";
 import { Link } from "react-router-dom";
 
+import { useAuth } from "../auth/AuthContext";
 import HomeNavbar from "../components/HomeNavbar";
 import "./HomePage.css";
 
-const developmentStages = [
-    {
-        number: "01",
-        icon: "bi-lightbulb",
-        title: "Think",
-        description:
-            "Hanuma understands your idea, requirements, business goals, technical constraints, and expected user experience.",
-        color: "blue",
-    },
-    {
-        number: "02",
-        icon: "bi-code-slash",
-        title: "Build",
-        description:
-            "Generate structured, maintainable, and production-focused application code using your selected technology stack.",
-        color: "green",
-    },
-    {
-        number: "03",
-        icon: "bi-check2-circle",
-        title: "Test",
-        description:
-            "Validate generated code through automated tests, quality checks, edge-case analysis, and security scanning.",
-        color: "orange",
-    },
-    {
-        number: "04",
-        icon: "bi-file-earmark-code",
-        title: "Review",
-        description:
-            "Review architecture, source code, vulnerabilities, performance, maintainability, and implementation quality.",
-        color: "purple",
-    },
-    {
-        number: "05",
-        icon: "bi-rocket-takeoff",
-        title: "Deploy",
-        description:
-            "Prepare and deploy approved applications using containerized, cloud-ready, and automated delivery workflows.",
-        color: "pink",
-    },
-    {
+// const developmentStages = [
+//     {
+//         number: "01",
+//         icon: "bi-lightbulb",
+//         title: "Think",
+//         description:
+//             "Zen understands your idea, requirements, business goals, technical constraints, and expected user experience.",
+//         color: "blue",
+//     },
+//     {
+//         number: "02",
+//         icon: "bi-code-slash",
+//         title: "Build",
+//         description:
+//             "Generate structured, maintainable, and production-focused application code using your selected technology stack.",
+//         color: "green",
+//     },
+//     {
+//         number: "03",
+//         icon: "bi-check2-circle",
+//         title: "Test",
+//         description:
+//             "Validate generated code through automated tests, quality checks, edge-case analysis, and security scanning.",
+//         color: "orange",
+//     },
+//     {
+//         number: "04",
+//         icon: "bi-file-earmark-code",
+//         title: "Review",
+//         description:
+//             "Review architecture, source code, vulnerabilities, performance, maintainability, and implementation quality.",
+//         color: "purple",
+//     },
+//     {
+//         number: "05",
+//         icon: "bi-rocket-takeoff",
+//         title: "Deploy",
+//         description:
+//             "Prepare and deploy approved applications using containerized, cloud-ready, and automated delivery workflows.",
+//         color: "pink",
+//     },
+//     {
   
-    number: "06",
-    icon: "bi-activity",
-    title: "Monitor",
+//     number: "06",
+//     icon: "bi-activity",
+//     title: "Monitor",
+//     description:
+//         "Monitor the deployed application for runtime health, performance, errors, availability, logs, and production issues.",
+//     color: "cyan",
+// },
+// ];
+const developmentStages = [
+  {
+    number: "01",
+    icon: "bi-cloud-upload",
+    title: "Upload",
     description:
-        "Monitor the deployed application for runtime health, performance, errors, availability, logs, and production issues.",
+      "Upload a source file, project ZIP, Git repository, or pull request for analysis.",
+    color: "blue",
+  },
+  {
+    number: "02",
+    icon: "bi-search",
+    title: "Analyze",
+    description:
+      "Inspect project structure, dependencies, coding patterns, and implementation details.",
+    color: "green",
+  },
+  {
+    number: "03",
+    icon: "bi-file-earmark-code",
+    title: "Review",
+    description:
+      "Review code quality, architecture, maintainability, and best practices.",
+    color: "orange",
+  },
+  {
+    number: "04",
+    icon: "bi-shield-check",
+    title: "Security Scan",
+    description:
+      "Detect vulnerabilities, exposed secrets, insecure dependencies, and risky code patterns.",
+    color: "purple",
+  },
+  {
+    number: "05",
+    icon: "bi-file-earmark-bar-graph",
+    title: "Generate Report",
+    description:
+      "Create detailed review reports with findings, risk levels, and recommendations.",
+    color: "pink",
+  },
+  {
+    number: "06",
+    icon: "bi-tools",
+    title: "Improve",
+    description:
+      "Apply recommendations and improve code quality based on review feedback.",
     color: "cyan",
-},
+  },
 ];
+
+// const capabilities = [
+//     {
+//         icon: "bi-chat-square-text",
+//         title: "Requirement Understanding",
+//         description:
+//             "Transform natural-language ideas and project requirements into structured development plans.",
+//         color: "blue",
+//     },
+//     {
+//         icon: "bi-braces",
+//         title: "Application Generation",
+//         description:
+//             "Generate frontend, backend, database, configuration, and deployment code from one centralized workspace.",
+//         color: "green",
+//     },
+//     {
+//         icon: "bi-bug",
+//         title: "Automated Testing",
+//         description:
+//             "Detect functional defects, validation gaps, edge cases, failed scenarios, and regression risks.",
+//         color: "orange",
+//     },
+//     {
+//         icon: "bi-shield-check",
+//         title: "Security Review",
+//         description:
+//             "Analyze authentication, authorization, exposed secrets, injection risks, and insecure implementation patterns.",
+//         color: "purple",
+//     },
+//     {
+//         icon: "bi-git",
+//         title: "Repository Intelligence",
+//         description:
+//             "Connect authorized repositories and analyze project structure, source files, dependencies, and changes.",
+//         color: "cyan",
+//     },
+//     {
+//         icon: "bi-cloud-check",
+//         title: "Deployment Readiness",
+//         description:
+//             "Prepare reviewed applications for Docker, Kubernetes, CI/CD, cloud, and production environments.",
+//         color: "pink",
+//     },
+// ];
 
 const capabilities = [
-    {
-        icon: "bi-chat-square-text",
-        title: "Requirement Understanding",
-        description:
-            "Transform natural-language ideas and project requirements into structured development plans.",
-        color: "blue",
-    },
-    {
-        icon: "bi-braces",
-        title: "Application Generation",
-        description:
-            "Generate frontend, backend, database, configuration, and deployment code from one centralized workspace.",
-        color: "green",
-    },
-    {
-        icon: "bi-bug",
-        title: "Automated Testing",
-        description:
-            "Detect functional defects, validation gaps, edge cases, failed scenarios, and regression risks.",
-        color: "orange",
-    },
-    {
-        icon: "bi-shield-check",
-        title: "Security Review",
-        description:
-            "Analyze authentication, authorization, exposed secrets, injection risks, and insecure implementation patterns.",
-        color: "purple",
-    },
-    {
-        icon: "bi-git",
-        title: "Repository Intelligence",
-        description:
-            "Connect authorized repositories and analyze project structure, source files, dependencies, and changes.",
-        color: "cyan",
-    },
-    {
-        icon: "bi-cloud-check",
-        title: "Deployment Readiness",
-        description:
-            "Prepare reviewed applications for Docker, Kubernetes, CI/CD, cloud, and production environments.",
-        color: "pink",
-    },
+  {
+    icon: "bi-file-zip",
+    title: "ZIP Project Review",
+    description:
+      "Upload complete projects and receive detailed review results.",
+    color: "blue",
+  },
+  {
+    icon: "bi-github",
+    title: "Repository Review",
+    description:
+      "Connect repositories and analyze source code, commits, and project structure.",
+    color: "green",
+  },
+  {
+    icon: "bi-braces",
+    title: "Code Quality Analysis",
+    description:
+      "Identify code smells, duplicate code, maintainability issues, and bad practices.",
+    color: "orange",
+  },
+  {
+    icon: "bi-shield-lock",
+    title: "Security Analysis",
+    description:
+      "Detect vulnerabilities, hardcoded secrets, injection risks, and misconfigurations.",
+    color: "purple",
+  },
+  {
+    icon: "bi-speedometer2",
+    title: "Performance Review",
+    description:
+      "Highlight performance bottlenecks and optimization opportunities.",
+    color: "cyan",
+  },
+  {
+    icon: "bi-file-earmark-richtext",
+    title: "Review Reports",
+    description:
+      "Generate structured reports with findings, severity levels, and recommendations.",
+    color: "pink",
+  },
 ];
+
+// const securityFeatures = [
+//     {
+//         icon: "bi-lock",
+//         title: "End-to-End Encryption",
+//         description:
+//             "Protect source code and project information while data moves between supported application services.",
+//     },
+//     {
+//         icon: "bi-key",
+//         title: "Secure Key Handling",
+//         description:
+//             "Keep encryption keys and sensitive configuration outside normal source-code workflows.",
+//     },
+//     {
+//         icon: "bi-person-lock",
+//         title: "Controlled Access",
+//         description:
+//             "Restrict projects, repositories, reports, and deployment operations to authorized users.",
+//     },
+//     {
+//         icon: "bi-journal-check",
+//         title: "Activity Visibility",
+//         description:
+//             "Maintain visibility into analysis, reviews, generated output, and important project operations.",
+//     },
+// ];
 
 const securityFeatures = [
-    {
-        icon: "bi-lock",
-        title: "End-to-End Encryption",
-        description:
-            "Protect source code and project information while data moves between supported application services.",
-    },
-    {
-        icon: "bi-key",
-        title: "Secure Key Handling",
-        description:
-            "Keep encryption keys and sensitive configuration outside normal source-code workflows.",
-    },
-    {
-        icon: "bi-person-lock",
-        title: "Controlled Access",
-        description:
-            "Restrict projects, repositories, reports, and deployment operations to authorized users.",
-    },
-    {
-        icon: "bi-journal-check",
-        title: "Activity Visibility",
-        description:
-            "Maintain visibility into analysis, reviews, generated output, and important project operations.",
-    },
+  {
+    icon: "bi-lock",
+    title: "Encrypted Uploads",
+    description:
+      "Source files and repositories remain protected during review operations.",
+  },
+  {
+    icon: "bi-shield-check",
+    title: "Secure Analysis",
+    description:
+      "Code scanning and analysis happen within controlled environments.",
+  },
+  {
+    icon: "bi-person-lock",
+    title: "Role-Based Access",
+    description:
+      "Only authorized users can access projects and review results.",
+  },
+  {
+    icon: "bi-journal-check",
+    title: "Audit Visibility",
+    description:
+      "Track upload activities, reviews, reports, and review history.",
+  },
 ];
+
+// const codeLines = [
+//     {
+//         line: "01",
+//         content: "const project = await zen.understand(requirements);",
+//         type: "normal",
+//     },
+//     {
+//         line: "02",
+//         content: "const source = await zen.build(project);",
+//         type: "highlight",
+//     },
+//     {
+//         line: "03",
+//         content: "const tests = await zen.test(source);",
+//         type: "normal",
+//     },
+//     {
+//         line: "04",
+//         content: "const review = await zen.review(source);",
+//         type: "normal",
+//     },
+//     {
+//         line: "05",
+//         content: "await zen.deploy(review.approvedBuild);",
+//         type: "success",
+//     },
+// ];
 
 const codeLines = [
-    {
-        line: "01",
-        content: "const project = await hanuma.understand(requirements);",
-        type: "normal",
-    },
-    {
-        line: "02",
-        content: "const source = await hanuma.build(project);",
-        type: "highlight",
-    },
-    {
-        line: "03",
-        content: "const tests = await hanuma.test(source);",
-        type: "normal",
-    },
-    {
-        line: "04",
-        content: "const review = await hanuma.review(source);",
-        type: "normal",
-    },
-    {
-        line: "05",
-        content: "await hanuma.deploy(review.approvedBuild);",
-        type: "success",
-    },
+  {
+    line: "01",
+    content: "const project = await bouncer.upload(zipFile);",
+    type: "normal",
+  },
+  {
+    line: "02",
+    content: "const analysis = await bouncer.analyze(project);",
+    type: "highlight",
+  },
+  {
+    line: "03",
+    content: "const review = await bouncer.review(analysis);",
+    type: "normal",
+  },
+  {
+    line: "04",
+    content: "const security = await bouncer.scan(review);",
+    type: "normal",
+  },
+  {
+    line: "05",
+    content: "await bouncer.generateReport(security);",
+    type: "success",
+  },
 ];
-
 const SecurityItem = ({ icon, title, description }) => {
     return (
-        <div className="hanuma-security-item h-100">
-            <div className="hanuma-security-item-icon">
+        <div className="zen-security-item h-100">
+            <div className="zen-security-item-icon">
                 <i className={`bi ${icon}`}></i>
             </div>
 
@@ -180,67 +330,77 @@ const SecurityItem = ({ icon, title, description }) => {
 };
 
 const HomePage = () => {
+    const { user, loading } = useAuth();
+    const workspacePath = user ? "/dashboard" : "/register";
+    const primaryActionLabel = user ? "Go to Dashboard" : "Start Building";
+
     return (
-        <div className="hanuma-home-page">
+        <div className="zen-home-page">
             <HomeNavbar />
 
             <main>
-                <section className="hanuma-hero">
-                    <div className="hanuma-hero-grid"></div>
-                    <div className="hanuma-orb hanuma-orb-one"></div>
-                    <div className="hanuma-orb hanuma-orb-two"></div>
-                    <div className="hanuma-orb hanuma-orb-three"></div>
+                <section className="zen-hero">
+                    <div className="zen-hero-grid"></div>
+                    <div className="zen-orb zen-orb-one"></div>
+                    <div className="zen-orb zen-orb-two"></div>
+                    <div className="zen-orb zen-orb-three"></div>
 
                     <Container className="position-relative">
                         <Row className="align-items-center g-5">
                             <Col lg={6}>
-                                <Badge className="hanuma-hero-badge">
-                                    <span className="hanuma-badge-pulse"></span>
-                                    Encrypted AI Development Agent
+                                <Badge className="zen-hero-badge">
+                                    <span className="zen-badge-pulse"></span>
+                                    AI Powered Code Review Agent
                                 </Badge>
 
-                                <div className="hanuma-brand-eyebrow">
-                                    Super Intelligent Development
+                                <div className="zen-brand-eyebrow">
+                                    Intelligent Code Review Platform
                                 </div>
 
-                                <h1 className="hanuma-hero-title">
-                                    From idea to impact with
-                                    <span> Hanuma</span>
+                                <h1 className="zen-hero-title">
+                                   Review smarter with Bouncer
+                                    <span> Bouncer</span>
                                 </h1>
 
-                                <p className="hanuma-hero-subtitle">
-                                    Think. Build. Test. Review. Deploy.
+                                <p className="zen-hero-subtitle">
+                                    Analyze. Review. Secure. Improve.
                                 </p>
 
-                                <p className="hanuma-hero-description">
-                                    Hanuma is an intelligent development partner
-                                    that understands your idea, generates
-                                    application code, validates implementation,
-                                    reviews quality and security, and prepares
-                                    your project for deployment.
+                                <p className="zen-hero-description">
+                                    Bouncer is an intelligent code review platform that analyzes repositories, reviews source code, detects security issues, evaluates quality, and generates actionable review reports.
                                 </p>
 
-                                <div className="hanuma-hero-actions">
-                                    <Button
-                                        as={Link}
-                                        to="/register"
-                                        size="lg"
-                                        className="hanuma-primary-button"
-                                    >
-                                        Start Building
-                                        <i className="bi bi-arrow-right ms-2"></i>
-                                    </Button>
+                                <div className="zen-hero-actions">
+                                    {loading ? (
+                                        <Button
+                                            size="lg"
+                                            className="zen-primary-button"
+                                            disabled
+                                        >
+                                            Loading workspace...
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            as={Link}
+                                            to={workspacePath}
+                                            size="lg"
+                                            className="zen-primary-button"
+                                        >
+                                            {primaryActionLabel}
+                                            <i className="bi bi-arrow-right ms-2"></i>
+                                        </Button>
+                                    )}
 
                                     <a
                                         href="#how-it-works"
-                                        className="hanuma-secondary-button"
+                                        className="zen-secondary-button"
                                     >
                                         <i className="bi bi-play-circle me-2"></i>
-                                        See How Hanuma Works
+                                        See How Bouncer Works
                                     </a>
                                 </div>
 
-                                <div className="hanuma-trust-row">
+                                <div className="zen-trust-row">
                                     <div>
                                         <i className="bi bi-lock-fill"></i>
                                         End-to-End Encrypted
@@ -259,51 +419,51 @@ const HomePage = () => {
                             </Col>
 
                             <Col lg={6}>
-                                <div className="hanuma-agent-visual">
-                                    <div className="hanuma-agent-glow"></div>
+                                <div className="zen-agent-visual">
+                                    <div className="zen-agent-glow"></div>
 
-                                    <div className="hanuma-agent-window">
-                                        <div className="hanuma-window-header">
-                                            <div className="hanuma-window-dots">
+                                    <div className="zen-agent-window">
+                                        <div className="zen-window-header">
+                                            <div className="zen-window-dots">
                                                 <span></span>
                                                 <span></span>
                                                 <span></span>
                                             </div>
 
-                                            <div className="hanuma-window-title">
+                                            <div className="zen-window-title">
                                                 <i className="bi bi-stars"></i>
-                                                Hanuma Agent
+                                                Bouncer Review Engine
                                             </div>
 
-                                            <Badge className="hanuma-live-badge">
+                                            <Badge className="zen-live-badge">
                                                 Active
                                             </Badge>
                                         </div>
 
-                                        <div className="hanuma-agent-body">
-                                            <div className="hanuma-agent-head">
-                                                <div className="hanuma-agent-antenna">
+                                        <div className="zen-agent-body">
+                                            <div className="zen-agent-head">
+                                                <div className="zen-agent-antenna">
                                                     <span></span>
                                                 </div>
 
-                                                <div className="hanuma-agent-face">
-                                                    <div className="hanuma-eye"></div>
-                                                    <div className="hanuma-eye"></div>
+                                                <div className="zen-agent-face">
+                                                    <div className="zen-eye"></div>
+                                                    <div className="zen-eye"></div>
                                                 </div>
                                             </div>
 
-                                            <div className="hanuma-agent-name">
-                                                HANUMA
+                                            <div className="zen-agent-name">
+                                                BOUNCER
                                             </div>
 
                                             <p>
-                                                Your secure AI development partner
+                                                Your AI powered code review assistant
                                             </p>
 
-                                            <div className="hanuma-code-panel">
+                                            <div className="zen-code-panel">
                                                 {codeLines.map((codeLine) => (
                                                     <div
-                                                        className={`hanuma-code-line ${codeLine.type}`}
+                                                        className={`zen-code-line ${codeLine.type}`}
                                                         key={codeLine.line}
                                                     >
                                                         <span>
@@ -317,15 +477,15 @@ const HomePage = () => {
                                                 ))}
                                             </div>
 
-                                            <div className="hanuma-agent-status">
+                                            <div className="zen-agent-status">
                                                 <div>
                                                     <i className="bi bi-check-circle-fill"></i>
-                                                    Code Generated
+                                                   Review Complete
                                                 </div>
 
                                                 <div>
                                                     <i className="bi bi-check-circle-fill"></i>
-                                                    Tests Passed
+                                                    Quality Checked
                                                 </div>
 
                                                 <div>
@@ -335,13 +495,13 @@ const HomePage = () => {
 
                                                 <div>
                                                     <i className="bi bi-check-circle-fill"></i>
-                                                    Ready to Deploy
+                                                   Report Generated
                                                 </div>
                                             </div>
                                         </div>
                                     </div>
 
-                                    <div className="hanuma-floating-card hanuma-floating-idea">
+                                    <div className="zen-floating-card zen-floating-idea">
                                         <i className="bi bi-lightbulb"></i>
 
                                         <div>
@@ -350,7 +510,7 @@ const HomePage = () => {
                                         </div>
                                     </div>
 
-                                    <div className="hanuma-floating-card hanuma-floating-deploy">
+                                    <div className="zen-floating-card zen-floating-deploy">
                                         <i className="bi bi-rocket-takeoff"></i>
 
                                         <div>
@@ -359,7 +519,7 @@ const HomePage = () => {
                                         </div>
                                     </div>
 
-                                    <div className="hanuma-encryption-chip">
+                                    <div className="zen-encryption-chip">
                                         <i className="bi bi-lock-fill"></i>
 
                                         <div>
@@ -375,11 +535,11 @@ const HomePage = () => {
 
                 {/* <section
                     id="how-it-works"
-                    className="hanuma-workflow-section"
+                    className="zen-workflow-section"
                 >
                     <Container>
-                        <div className="hanuma-section-heading">
-                            <span className="hanuma-section-label">
+                        <div className="zen-section-heading">
+                            <span className="zen-section-label">
                                 INTELLIGENCE IN ACTION
                             </span>
 
@@ -390,15 +550,15 @@ const HomePage = () => {
                             </h2>
 
                             <p>
-                                Hanuma connects every important development
+                                Zen connects every important development
                                 stage into one clear workflow, from
                                 understanding the original idea to preparing
                                 the application for deployment.
                             </p>
                         </div>
 
-                        <div className="hanuma-workflow-container">
-                            <div className="hanuma-workflow-line"></div>
+                        <div className="zen-workflow-container">
+                            <div className="zen-workflow-line"></div>
 
                             <Row className="g-4">
                                 {developmentStages.map((stage) => (
@@ -408,13 +568,13 @@ const HomePage = () => {
                                         lg
                                         key={stage.number}
                                     >
-                                        <div className="hanuma-workflow-card h-100">
-                                            <div className="hanuma-stage-number">
+                                        <div className="zen-workflow-card h-100">
+                                            <div className="zen-stage-number">
                                                 {stage.number}
                                             </div>
 
                                             <div
-                                                className={`hanuma-stage-icon ${stage.color}`}
+                                                className={`zen-stage-icon ${stage.color}`}
                                             >
                                                 <i
                                                     className={`bi ${stage.icon}`}
@@ -436,11 +596,11 @@ const HomePage = () => {
 
                 <section
     id="how-it-works"
-    className="hanuma-workflow-section"
+    className="zen-workflow-section"
 >
     <Container>
-        <div className="hanuma-section-heading">
-            <span className="hanuma-section-label">
+        <div className="zen-section-heading">
+            <span className="zen-section-label">
                 INTELLIGENCE IN ACTION
             </span>
 
@@ -451,15 +611,15 @@ const HomePage = () => {
             </h2>
 
             <p>
-                Hanuma connects every important development stage
+                Bouncer connects every important development stage
                 into one clear workflow, from understanding the
                 original idea to building, testing, reviewing,
                 deploying, and completing the final review.
             </p>
         </div>
 
-        <div className="hanuma-workflow-container">
-            <div className="hanuma-workflow-line"></div>
+        <div className="zen-workflow-container">
+            <div className="zen-workflow-line"></div>
 
             <Row className="g-4">
                 {developmentStages.map((stage) => (
@@ -469,13 +629,13 @@ const HomePage = () => {
                         lg={4}
                         key={stage.number}
                     >
-                        <div className="hanuma-workflow-card h-100">
-                            <div className="hanuma-stage-number">
+                        <div className="zen-workflow-card h-100">
+                            <div className="zen-stage-number">
                                 {stage.number}
                             </div>
 
                             <div
-                                className={`hanuma-stage-icon ${stage.color}`}
+                                className={`zen-stage-icon ${stage.color}`}
                             >
                                 <i
                                     className={`bi ${stage.icon}`}
@@ -499,11 +659,11 @@ const HomePage = () => {
 
                 <section
                     id="capabilities"
-                    className="hanuma-capabilities-section"
+                    className="zen-capabilities-section"
                 >
                     <Container>
-                        <div className="hanuma-section-heading">
-                            <span className="hanuma-section-label">
+                        <div className="zen-section-heading">
+                            <span className="zen-section-label">
                                 MORE THAN A CODE REVIEW TOOL
                             </span>
 
@@ -526,10 +686,10 @@ const HomePage = () => {
                                     lg={4}
                                     key={capability.title}
                                 >
-                                    <Card className="hanuma-capability-card h-100">
+                                    <Card className="zen-capability-card h-100">
                                         <Card.Body>
                                             <div
-                                                className={`hanuma-capability-icon ${capability.color}`}
+                                                className={`zen-capability-icon ${capability.color}`}
                                             >
                                                 <i
                                                     className={`bi ${capability.icon}`}
@@ -544,7 +704,7 @@ const HomePage = () => {
                                                 {capability.description}
                                             </Card.Text>
 
-                                            <div className="hanuma-card-link">
+                                            <div className="zen-card-link">
                                                 Explore capability
                                                 <i className="bi bi-arrow-right"></i>
                                             </div>
@@ -558,19 +718,19 @@ const HomePage = () => {
 
                 <section
                     id="security"
-                    className="hanuma-encryption-section"
+                    className="zen-encryption-section"
                 >
                     <Container>
                         <Row className="align-items-center g-5">
                             <Col lg={6}>
-                                <div className="hanuma-encryption-visual">
-                                    <div className="hanuma-encryption-ring ring-one"></div>
+                                <div className="zen-encryption-visual">
+                                    <div className="zen-encryption-ring ring-one"></div>
 
-                                    <div className="hanuma-encryption-ring ring-two"></div>
+                                    <div className="zen-encryption-ring ring-two"></div>
 
-                                    <div className="hanuma-encryption-ring ring-three"></div>
+                                    <div className="zen-encryption-ring ring-three"></div>
 
-                                    <div className="hanuma-encryption-core">
+                                    <div className="zen-encryption-core">
                                         <i className="bi bi-shield-lock-fill"></i>
 
                                         <strong>
@@ -582,22 +742,22 @@ const HomePage = () => {
                                         </span>
                                     </div>
 
-                                    <div className="hanuma-secure-node node-code">
+                                    <div className="zen-secure-node node-code">
                                         <i className="bi bi-code-square"></i>
                                         Source Code
                                     </div>
 
-                                    <div className="hanuma-secure-node node-repository">
+                                    <div className="zen-secure-node node-repository">
                                         <i className="bi bi-git"></i>
                                         Repository
                                     </div>
 
-                                    <div className="hanuma-secure-node node-report">
+                                    <div className="zen-secure-node node-report">
                                         <i className="bi bi-file-earmark-lock"></i>
                                         Review Report
                                     </div>
 
-                                    <div className="hanuma-secure-node node-deployment">
+                                    <div className="zen-secure-node node-deployment">
                                         <i className="bi bi-cloud-lock"></i>
                                         Deployment
                                     </div>
@@ -605,17 +765,17 @@ const HomePage = () => {
                             </Col>
 
                             <Col lg={6}>
-                                <span className="hanuma-section-label">
+                                <span className="zen-section-label">
                                     SECURITY ACROSS THE WORKFLOW
                                 </span>
 
-                                <h2 className="hanuma-encryption-title">
+                                <h2 className="zen-encryption-title">
                                     Your code remains protected throughout
                                     the development lifecycle
                                 </h2>
 
-                                <p className="hanuma-encryption-description">
-                                    Hanuma places encryption, access control,
+                                <p className="zen-encryption-description">
+                                    Bouncer places encryption, access control,
                                     secure key management, and activity
                                     visibility around important development
                                     operations.
@@ -636,8 +796,8 @@ const HomePage = () => {
                                     ))}
                                 </Row>
 
-                                <div className="hanuma-security-summary">
-                                    <div className="hanuma-security-summary-icon">
+                                <div className="zen-security-summary">
+                                    <div className="zen-security-summary-icon">
                                         <i className="bi bi-shield-check"></i>
                                     </div>
 
@@ -658,57 +818,67 @@ const HomePage = () => {
                     </Container>
                 </section>
 
-                <section className="hanuma-cta-section">
+                <section className="zen-cta-section">
                     <Container>
-                        <div className="hanuma-cta-card">
-                            <div className="hanuma-cta-grid"></div>
+                        <div className="zen-cta-card">
+                            <div className="zen-cta-grid"></div>
 
-                            <div className="hanuma-cta-orb hanuma-cta-orb-one"></div>
+                            <div className="zen-cta-orb zen-cta-orb-one"></div>
 
-                            <div className="hanuma-cta-orb hanuma-cta-orb-two"></div>
+                            <div className="zen-cta-orb zen-cta-orb-two"></div>
 
-                            <div className="hanuma-cta-content">
-                                <Badge className="hanuma-cta-badge">
+                            <div className="zen-cta-content">
+                                <Badge className="zen-cta-badge">
                                     <i className="bi bi-stars me-2"></i>
-                                    BUILD WITH HANUMA
+                                    BUILD WITH BOUNCER
                                 </Badge>
 
                                 <h2>
-                                    Turn your next idea into secure,
-                                    production-focused software
+                                    Upload your code and receive
+                                    professional review insights
                                 </h2>
 
                                 <p>
-                                    Describe the application you want to build
-                                    and let Hanuma connect planning, code
-                                    generation, testing, review, security, and
-                                    deployment preparation.
+                                    Upload projects, repositories, or source files and let Bouncer analyze quality, security, maintainability, and performance automatically.
                                 </p>
 
-                                <div className="hanuma-cta-actions">
-                                    <Button
-                                        as={Link}
-                                        to="/register"
-                                        size="lg"
-                                        variant="light"
-                                        className="hanuma-cta-primary-button"
-                                    >
-                                        Start Building
-                                        <i className="bi bi-arrow-right ms-2"></i>
-                                    </Button>
+                                <div className="zen-cta-actions">
+                                    {loading ? (
+                                        <Button
+                                            size="lg"
+                                            variant="light"
+                                            className="zen-cta-primary-button"
+                                            disabled
+                                        >
+                                            Loading workspace...
+                                        </Button>
+                                    ) : (
+                                        <Button
+                                            as={Link}
+                                            to={workspacePath}
+                                            size="lg"
+                                            variant="light"
+                                            className="zen-cta-primary-button"
+                                        >
+                                            {user ? "Open Dashboard" : "Start Building"}
+                                            <i className="bi bi-arrow-right ms-2"></i>
+                                        </Button>
+                                    )}
 
-                                    <Button
-                                        as={Link}
-                                        to="/login"
-                                        size="lg"
-                                        variant="outline-light"
-                                        className="hanuma-cta-secondary-button"
-                                    >
-                                        Sign In
-                                    </Button>
+                                    {!loading && !user && (
+                                        <Button
+                                            as={Link}
+                                            to="/login"
+                                            size="lg"
+                                            variant="outline-light"
+                                            className="zen-cta-secondary-button"
+                                        >
+                                            Sign In
+                                        </Button>
+                                    )}
                                 </div>
 
-                                <div className="hanuma-cta-trust">
+                                <div className="zen-cta-trust">
                                     <span>
                                         <i className="bi bi-lock-fill"></i>
                                         Encrypted Workflow
@@ -730,24 +900,24 @@ const HomePage = () => {
                 </section>
             </main>
 
-            <footer className="hanuma-footer">
+            <footer className="zen-footer">
                 <Container>
                     <Row className="align-items-center gy-4">
                         <Col lg={5}>
                             <Link
                                 to="/"
-                                className="hanuma-footer-brand"
+                                className="zen-footer-brand"
                             >
-                                <div className="hanuma-footer-brand-icon">
+                                <div className="zen-footer-brand-icon">
                                     <i className="bi bi-stars"></i>
                                 </div>
 
                                 <div>
-                                    <div className="hanuma-footer-brand-title">
-                                        Hanuma
+                                    <div className="zen-footer-brand-title">
+                                        Bouncer
                                     </div>
 
-                                    <div className="hanuma-footer-brand-subtitle">
+                                    <div className="zen-footer-brand-subtitle">
                                         Super Intelligent Development Agent
                                     </div>
                                 </div>
@@ -755,7 +925,7 @@ const HomePage = () => {
                         </Col>
 
                         <Col lg={7}>
-                            <div className="hanuma-footer-links">
+                            <div className="zen-footer-links">
                                 <a href="/#how-it-works">
                                     How It Works
                                 </a>
@@ -768,26 +938,30 @@ const HomePage = () => {
                                     Security
                                 </a>
 
-                                <Link to="/login">
-                                    Sign In
-                                </Link>
+                                {!loading && (
+                                    <Link to={user ? "/dashboard" : "/login"}>
+                                        {user ? "Dashboard" : "Sign In"}
+                                    </Link>
+                                )}
 
-                                <Link to="/register">
-                                    Get Started
-                                </Link>
+                                {!loading && !user && (
+                                    <Link to="/register">
+                                        Get Started
+                                    </Link>
+                                )}
                             </div>
                         </Col>
                     </Row>
 
-                    <div className="hanuma-footer-divider"></div>
+                    <div className="zen-footer-divider"></div>
 
-                    <div className="hanuma-footer-bottom">
+                    <div className="zen-footer-bottom">
                         <span>
-                            © {new Date().getFullYear()} Hanuma. All rights reserved.
+                            © {new Date().getFullYear()} Bouncer. All rights reserved.
                         </span>
 
-                        <div className="hanuma-footer-status">
-                            <span className="hanuma-status-dot"></span>
+                        <div className="zen-footer-status">
+                            <span className="zen-status-dot"></span>
                             System Operational
                         </div>
                     </div>
@@ -798,4 +972,3 @@ const HomePage = () => {
 };
 
 export default HomePage;
-

@@ -90,47 +90,47 @@
 // };
 // export default ReviewPage;
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api from "../api";
-import { Finding, Review } from "../types";
+import { Finding, Review, ScannedFile } from "../types";
 import "./ReviewPage.css";
 
-type SeverityType = "critical" | "high" | "medium" | "low";
+// type SeverityType = "critical" | "high" | "medium" | "low";
 
-interface SeverityCardProps {
-    name: string;
-    count: number;
-    severity: SeverityType;
-    icon: string;
-}
+// interface SeverityCardProps {
+//     name: string;
+//     count: number;
+//     severity: SeverityType;
+//     icon: string;
+// }
 
-const SeverityCard = ({
-    name,
-    count,
-    severity,
-    icon,
-}: SeverityCardProps) => {
-    return (
-        <div className={`severity-summary-card ${severity}`}>
-            <div className="severity-summary-top">
-                <div className={`severity-summary-icon ${severity}`}>
-                    <i className={`bi ${icon}`}></i>
-                </div>
+// const SeverityCard = ({
+//     name,
+//     count,
+//     severity,
+//     icon,
+// }: SeverityCardProps) => {
+//     return (
+//         <div className={`severity-summary-card ${severity}`}>
+//             <div className="severity-summary-top">
+//                 <div className={`severity-summary-icon ${severity}`}>
+//                     <i className={`bi ${icon}`}></i>
+//                 </div>
 
-                <span className={`severity-indicator ${severity}`}>
-                    {name}
-                </span>
-            </div>
+//                 <span className={`severity-indicator ${severity}`}>
+//                     {name}
+//                 </span>
+//             </div>
 
-            <div className="severity-summary-count">{count}</div>
+//             <div className="severity-summary-count">{count}</div>
 
-            <div className="severity-summary-label">
-                {count === 1 ? "Finding detected" : "Findings detected"}
-            </div>
-        </div>
-    );
-};
+//             <div className="severity-summary-label">
+//                 {count === 1 ? "Finding detected" : "Findings detected"}
+//             </div>
+//         </div>
+//     );
+// };
 
 const ReviewPage = () => {
     const { reviewId } = useParams();
@@ -140,9 +140,18 @@ const ReviewPage = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [refreshing, setRefreshing] = useState(false);
+    const [scannedFiles, setScannedFiles] = useState<ScannedFile[]>([]);
+    const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+    const [fileContent, setFileContent] = useState("");
+    const [loadingScannedFiles, setLoadingScannedFiles] = useState(false);
+    const [loadingFileContent, setLoadingFileContent] = useState(false);
+    const [filesError, setFilesError] = useState("");
+    const loadSequenceRef = useRef(0);
 
     const loadReview = useCallback(
         async (showRefreshLoader = false) => {
+            const requestSequence = ++loadSequenceRef.current;
+
             if (!reviewId) {
                 setError("Review ID was not found.");
                 setLoading(false);
@@ -159,6 +168,7 @@ const ReviewPage = () => {
                 );
 
                 const reviewData = reviewResponse.data;
+                if (requestSequence !== loadSequenceRef.current) return;
 
                 setReview(reviewData);
                 setError("");
@@ -168,33 +178,136 @@ const ReviewPage = () => {
                         `/api/reviews/${reviewId}/findings`
                     );
 
+                    if (requestSequence !== loadSequenceRef.current) return;
                     setFindings(findingsResponse.data);
+                } else {
+                    setFindings([]);
                 }
             } catch (requestError) {
+                if (requestSequence !== loadSequenceRef.current) return;
                 console.error("Unable to load review:", requestError);
 
                 setError(
                     "Unable to load the review report. Please try again."
                 );
             } finally {
-                setLoading(false);
-                setRefreshing(false);
+                if (requestSequence === loadSequenceRef.current) {
+                    setLoading(false);
+                    setRefreshing(false);
+                }
             }
         },
         [reviewId]
     );
 
     useEffect(() => {
+        setReview(null);
+        setFindings([]);
+        setError("");
+        setRefreshing(false);
+        setScannedFiles([]);
+        setSelectedFileId(null);
+        setFileContent("");
+        setFilesError("");
+        setLoading(true);
         loadReview();
+        return () => {
+            loadSequenceRef.current += 1;
+        };
+    }, [loadReview]);
 
-        const intervalId = window.setInterval(() => {
-            loadReview();
-        }, 3000);
+    useEffect(() => {
+        const status = review?.status.toLowerCase();
+        if (!reviewId || status === "completed" || status === "failed") {
+            return undefined;
+        }
 
+        const intervalId = window.setInterval(loadReview, 3000);
         return () => {
             window.clearInterval(intervalId);
         };
-    }, [loadReview]);
+    }, [loadReview, review?.status, reviewId]);
+
+    useEffect(() => {
+        let cancelled = false;
+        setScannedFiles([]);
+        setSelectedFileId(null);
+        setFileContent("");
+
+        if (!reviewId || review?.status.toLowerCase() !== "completed") {
+            setLoadingScannedFiles(false);
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        setLoadingScannedFiles(true);
+        setFilesError("");
+        api.get<ScannedFile[]>(`/api/reviews/${reviewId}/files`)
+            .then((response) => {
+                if (!cancelled) {
+                    setScannedFiles(response.data);
+                    setSelectedFileId(response.data[0]?.id || null);
+                }
+            })
+            .catch((requestError) => {
+                console.error("Unable to load scanned files:", requestError);
+                if (!cancelled) {
+                    setFilesError("Unable to load the scanned source files.");
+                }
+            })
+            .finally(() => {
+                if (!cancelled) {
+                    setLoadingScannedFiles(false);
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [reviewId, review?.status]);
+
+    useEffect(() => {
+        if (!reviewId || !selectedFileId) {
+            setFileContent("");
+            setLoadingFileContent(false);
+            return undefined;
+        }
+
+        let cancelled = false;
+        setLoadingFileContent(true);
+        setFilesError("");
+        api.get<string>(`/api/reviews/${reviewId}/files/${selectedFileId}`, {
+            responseType: "text",
+        })
+            .then((response) => {
+                if (!cancelled) {
+                    setFileContent(response.data);
+                }
+            })
+            .catch((requestError) => {
+                console.error("Unable to load scanned file content:", requestError);
+                if (!cancelled) {
+                    setFilesError("Unable to load this scanned file.");
+                    setFileContent("");
+                }
+            })
+            .finally(() => {
+                if (!cancelled) {
+                    setLoadingFileContent(false);
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [reviewId, selectedFileId]);
+
+    useEffect(() => {
+        if (window.location.hash === "#scanned-files" && scannedFiles.length > 0) {
+            document.getElementById("scanned-files")?.scrollIntoView({ behavior: "smooth" });
+        }
+    }, [scannedFiles]);
 
     const getStatusClass = (status: string) => {
         const normalizedStatus = status.toLowerCase();
@@ -313,6 +426,7 @@ const ReviewPage = () => {
     const normalizedStatus = review.status.toLowerCase();
     const isCompleted = normalizedStatus === "completed";
     const isFailed = normalizedStatus === "failed";
+    const selectedFile = scannedFiles.find((file) => file.id === selectedFileId);
 
     return (
         <div className="review-report-page">
@@ -365,7 +479,7 @@ const ReviewPage = () => {
                     </div>
                 )}
 
-                <section className="review-overview-card">
+                {/* <section className="review-overview-card">
                     <div className="review-overview-icon">
                         <i className="bi bi-code-square"></i>
                     </div>
@@ -418,9 +532,158 @@ const ReviewPage = () => {
                             </div>
                         )}
                     </div>
-                </section>
+                </section> */}
 
-                <section className="review-summary-section">
+                <section className="review-summary-overview-row">
+
+    <div className="review-source-panel">
+        <span className="review-section-label">
+            REVIEW SOURCE
+        </span>
+
+        <h2>{review.sourceName}</h2>
+
+        <div className="review-source-status">
+            <span className={getStatusClass(review.status)}>
+                <i className={`bi ${getStatusIcon(review.status)}`}></i>
+                {review.status}
+            </span>
+        </div>
+
+        <div className="review-source-stats">
+            <div>
+                <strong>Files Scanned:</strong> {review.filesScanned}
+            </div>
+
+            <div>
+                <strong>Total Findings:</strong>{" "}
+                {review.criticalCount +
+                    review.highCount +
+                    review.mediumCount +
+                    review.lowCount}
+            </div>
+
+            <div>
+                <strong>Summary:</strong>{" "}
+                {review.summary ||
+                    (isFailed
+                        ? review.errorMessage || "Review could not be completed."
+                        : isCompleted
+                          ? "Review completed successfully."
+                          : "Review is processing. Results will appear automatically when analysis completes.")}
+            </div>
+        </div>
+    </div>
+
+    <div className="review-analysis-panel">
+
+        <span className="review-section-label">
+            ANALYSIS SUMMARY
+        </span>
+
+        <h2>Findings by severity</h2>
+
+        <div className="severity-summary-list">
+
+            <div className="severity-row critical">
+                <span>Critical</span>
+                <strong>{review.criticalCount}</strong>
+            </div>
+
+            <div className="severity-row high">
+                <span>High</span>
+                <strong>{review.highCount}</strong>
+            </div>
+
+            <div className="severity-row medium">
+                <span>Medium</span>
+                <strong>{review.mediumCount}</strong>
+            </div>
+
+            <div className="severity-row low">
+                <span>Low</span>
+                <strong>{review.lowCount}</strong>
+            </div>
+
+        </div>
+
+    </div>
+
+</section>
+
+                {/* {isCompleted && (
+                    <section className="review-scanned-files-section" id="scanned-files">
+                        <div className="review-section-heading">
+                            <div>
+                                <span className="review-section-label">
+                                    REVIEW SOURCE
+                                </span>
+                                <h2>Scanned files</h2>
+                                <p>
+                                    Browse the {review.filesScanned} source files scanned for this report.
+                                </p>
+                            </div>
+                            {scannedFiles.length > 0 && (
+                                <span className="review-files-total">
+                                    {scannedFiles.length} files saved
+                                </span>
+                            )}
+                        </div>
+
+                        {loadingScannedFiles ? (
+                            <div className="review-files-message">Loading scanned files...</div>
+                        ) : filesError && scannedFiles.length === 0 ? (
+                            <div className="review-files-message error">{filesError}</div>
+                        ) : scannedFiles.length === 0 ? (
+                            <div className="review-files-message">
+                                No saved source files are available for this review.
+                            </div>
+                        ) : (
+                            <div className="review-file-browser">
+                                <div className="review-file-list" aria-label="Scanned source files">
+                                    {scannedFiles.map((file) => (
+                                        <button
+                                            type="button"
+                                            key={file.id}
+                                            className={`review-file-list-item ${selectedFileId === file.id ? "selected" : ""}`}
+                                            onClick={() => setSelectedFileId(file.id)}
+                                            aria-pressed={selectedFileId === file.id}
+                                            title={file.filePath}
+                                        >
+                                            <i className="bi bi-file-earmark-code"></i>
+                                            <span>{file.filePath}</span>
+                                            <small>{file.sizeBytes.toLocaleString()} B</small>
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <div className="review-file-preview">
+                                    <div className="review-file-preview-header">
+                                        <span title={selectedFile?.filePath}>
+                                            <i className="bi bi-code-slash"></i>
+                                            {selectedFile?.filePath || "Select a file"}
+                                        </span>
+                                        {selectedFile && (
+                                            <small>{selectedFile.sizeBytes.toLocaleString()} bytes</small>
+                                        )}
+                                    </div>
+                                    {filesError && (
+                                        <div className="review-files-message error">{filesError}</div>
+                                    )}
+                                    <pre>
+                                        <code>
+                                            {loadingFileContent
+                                                ? "Loading file contents..."
+                                                : fileContent}
+                                        </code>
+                                    </pre>
+                                </div>
+                            </div>
+                        )}
+                    </section>
+                )} */}
+{/* =============================================== */}
+                {/* <section className="review-summary-section">
                     <div className="review-section-heading">
                         <div>
                             <span className="review-section-label">
@@ -467,7 +730,7 @@ const ReviewPage = () => {
                             icon="bi-info-circle-fill"
                         />
                     </div>
-                </section>
+                </section> */}
 
                 <section className="review-findings-section">
                     <div className="review-section-heading findings-heading">
@@ -728,6 +991,80 @@ const ReviewPage = () => {
                         </div>
                     )}
                 </section>
+
+
+                {isCompleted && (
+                    <section className="review-scanned-files-section" id="scanned-files">
+                        <div className="review-section-heading">
+                            <div>
+                                <span className="review-section-label">
+                                    REVIEW SOURCE
+                                </span>
+                                <h2>Scanned files</h2>
+                                <p>
+                                    Browse the {review.filesScanned} source files scanned for this report.
+                                </p>
+                            </div>
+                            {scannedFiles.length > 0 && (
+                                <span className="review-files-total">
+                                    {scannedFiles.length} files saved
+                                </span>
+                            )}
+                        </div>
+
+                        {loadingScannedFiles ? (
+                            <div className="review-files-message">Loading scanned files...</div>
+                        ) : filesError && scannedFiles.length === 0 ? (
+                            <div className="review-files-message error">{filesError}</div>
+                        ) : scannedFiles.length === 0 ? (
+                            <div className="review-files-message">
+                                No saved source files are available for this review.
+                            </div>
+                        ) : (
+                            <div className="review-file-browser">
+                                <div className="review-file-list" aria-label="Scanned source files">
+                                    {scannedFiles.map((file) => (
+                                        <button
+                                            type="button"
+                                            key={file.id}
+                                            className={`review-file-list-item ${selectedFileId === file.id ? "selected" : ""}`}
+                                            onClick={() => setSelectedFileId(file.id)}
+                                            aria-pressed={selectedFileId === file.id}
+                                            title={file.filePath}
+                                        >
+                                            <i className="bi bi-file-earmark-code"></i>
+                                            <span>{file.filePath}</span>
+                                            <small>{file.sizeBytes.toLocaleString()} B</small>
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <div className="review-file-preview">
+                                    <div className="review-file-preview-header">
+                                        <span title={selectedFile?.filePath}>
+                                            <i className="bi bi-code-slash"></i>
+                                            {selectedFile?.filePath || "Select a file"}
+                                        </span>
+                                        {selectedFile && (
+                                            <small>{selectedFile.sizeBytes.toLocaleString()} bytes</small>
+                                        )}
+                                    </div>
+                                    {filesError && (
+                                        <div className="review-files-message error">{filesError}</div>
+                                    )}
+                                    <pre>
+                                        <code>
+                                            {loadingFileContent
+                                                ? "Loading file contents..."
+                                                : fileContent}
+                                        </code>
+                                    </pre>
+                                </div>
+                            </div>
+                        )}
+                    </section>
+                )}
+
             </div>
         </div>
     );

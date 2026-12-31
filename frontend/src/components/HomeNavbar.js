@@ -180,9 +180,11 @@ import {
     useLocation,
     useNavigate,
 } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext";
 import "./HomeNavbar.css";
 
 const HomeNavbar = () => {
+    const { user, loading } = useAuth();
     const location = useLocation();
     const navigate = useNavigate();
 
@@ -270,7 +272,8 @@ const HomeNavbar = () => {
 
                     <div className="home-navbar-brand-content">
                         <div className="home-navbar-brand-title">
-                            Hanuma
+                            {/* ZEN */}
+                            BOUNCER
                         </div>
 
                         <div className="home-navbar-brand-subtitle">
@@ -331,28 +334,44 @@ const HomeNavbar = () => {
                         </a>
                     </Nav>
 
-                    <div className="navbar-actions">
-                        <Button
-                            as={Link}
-                            to="/login"
-                            variant="link"
-                            className="navbar-signin-button"
-                            onClick={closeNavbar}
-                        >
-                            <i className="bi bi-box-arrow-in-right"></i>
-                            <span>Sign In</span>
-                        </Button>
+                    {!loading && (
+                        <div className="navbar-actions">
+                            {user ? (
+                                <Button
+                                    as={Link}
+                                    to="/dashboard"
+                                    className="navbar-get-started-button"
+                                    onClick={closeNavbar}
+                                >
+                                    <i className="bi bi-grid"></i>
+                                    <span>Dashboard</span>
+                                </Button>
+                            ) : (
+                                <>
+                                    <Button
+                                        as={Link}
+                                        to="/login"
+                                        variant="link"
+                                        className="navbar-signin-button"
+                                        onClick={closeNavbar}
+                                    >
+                                        <i className="bi bi-box-arrow-in-right"></i>
+                                        <span>Sign In</span>
+                                    </Button>
 
-                        <Button
-                            as={Link}
-                            to="/register"
-                            className="navbar-get-started-button"
-                            onClick={closeNavbar}
-                        >
-                            <span>Get Started</span>
-                            <i className="bi bi-arrow-right"></i>
-                        </Button>
-                    </div>
+                                    <Button
+                                        as={Link}
+                                        to="/register"
+                                        className="navbar-get-started-button"
+                                        onClick={closeNavbar}
+                                    >
+                                        <span>Get Started</span>
+                                        <i className="bi bi-arrow-right"></i>
+                                    </Button>
+                                </>
+                            )}
+                        </div>
+                    )}
                 </Navbar.Collapse>
             </Container>
         </Navbar>
